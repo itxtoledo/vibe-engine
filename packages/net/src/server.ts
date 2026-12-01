@@ -4,7 +4,7 @@
  * o servidor chega nesse tick. A cada `snapshotEvery` ticks, todos recebem o
  * estado oficial. Não importa transporte: recebe `Link`s.
  */
-import { NET_DEFAULTS, type HitClaim, type InputValue, type NetState, type Vec3, type World } from '@vibe-engine/core';
+import { NET_DEFAULTS, componentById, type HitClaim, type InputValue, type NetState, type Vec3, type World } from '@vibe-engine/core';
 import { diffState, type NetDelta } from './delta.ts';
 import { positions, type Position } from './positions.ts';
 
@@ -24,12 +24,16 @@ export interface NetServerOptions {
   /** O cliente pediu para sair da sala: a conexão volta para quem a deu (o lobby). */
   onRelease?: (link: Link) => void;
   /**
-   * Lag compensation das consultas com `by` (`raycast`/`overlap` do 2d/3d): o servidor refaz a
-   * consulta com os alvos onde o jogador os viu, se essa posição estiver a até `tolerance` do
-   * caminho real do alvo entre o snapshot que o jogador tinha e o tick do input, e não mais
-   * velho que `maxTicks`. Padrão: 30 ticks (0,5 s a 60 Hz), 32 px / 1 m. `false` desliga.
+   * Lag compensation das consultas com `by` (`raycast`/`overlap` do 2d/3d). `false` desliga.
+   * - `mode: 'validate'` (padrão): o servidor refaz a consulta com os alvos onde o jogador diz que os viu,
+   *   se essa posição estiver a até `tolerance` do caminho real do alvo (entre o snapshot que ele tinha e o
+   *   tick do input). Vale para qualquer entidade; confia no cliente dentro da tolerância.
+   * - `mode: 'rewind'`: o servidor volta as entidades dos outros jogadores (`NetOwner`) para onde estavam no
+   *   tick que o atirador desenhava (a interpolação manda esse tick com o input) e ignora o que o cliente diz.
+   *   Sem janela para inventar acerto; só vale para o que é desenhado no passado (`NetOwner` view 'past').
+   * - `maxTicks`: o mais longe que volta no tempo (padrão 30 = 0,5 s a 60 Hz). `tolerance`: 32 px / 1 m.
    */
-  lagCompensation?: { maxTicks?: number; tolerance?: { px?: number; m?: number } } | false;
+  lagCompensation?: { mode?: 'validate' | 'rewind'; maxTicks?: number; tolerance?: { px?: number; m?: number } } | false;
 }
 
 /** Limites do que o servidor aceita de um cliente por tick (entrada não confiável). */
@@ -71,6 +75,8 @@ interface Connection {
   claims: HitClaim[][];
   /** Janela do que ele via: do snapshot que tinha até o tick do input. */
   view: { from: number; to: number };
+  /** Tick (fracionário) em que o jogador desenhava os outros no último input aplicado; -1 sem interpolação. */
+  viewAt: number;
   ack: number;
   latest: number;
   /** Último snapshot que o cliente confirmou ter inteiro. */
@@ -96,13 +102,17 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
   const every = opts.snapshotEvery ?? NET_DEFAULTS.snapshotEvery;
   const conns: Connection[] = [];
   const stats = { lateInputs: 0, snapshots: 0, full: 0, deltas: 0, hitsAccepted: 0, hitsRejected: 0 };
-  const lag = opts.lagCompensation === false ? null : { maxTicks: opts.lagCompensation?.maxTicks ?? NET_DEFAULTS.lagCompensation.maxTicks, px: opts.lagCompensation?.tolerance?.px ?? NET_DEFAULTS.lagCompensation.tolerance.px, m: opts.lagCompensation?.tolerance?.m ?? NET_DEFAULTS.lagCompensation.tolerance.m };
+  const lag = opts.lagCompensation === false ? null : { rewind: opts.lagCompensation?.mode === 'rewind', maxTicks: opts.lagCompensation?.maxTicks ?? NET_DEFAULTS.lagCompensation.maxTicks, px: opts.lagCompensation?.tolerance?.px ?? NET_DEFAULTS.lagCompensation.tolerance.px, m: opts.lagCompensation?.tolerance?.m ?? NET_DEFAULTS.lagCompensation.tolerance.m };
   const trail = new Map<number, Map<string, Position>>(); // tick → posições (o caminho real de cada alvo)
   if (lag) {
     trail.set(world.frame, positions(world));
     world.hitAuthority = {
       resolve(w, by, query, key) {
         const c = conns.find((x) => x.player === by);
+        if (lag.rewind) {
+          if (!c || c.viewAt < 0) return query(new Map());
+          return query(rewound(by, Math.max(w.frame - lag.maxTicks, Math.min(c.viewAt, w.frame))));
+        }
         const claim = key !== undefined ? c?.keyed[key] : c?.claims.shift();
         if (!c || !claim) return query(new Map());
         const overrides = new Map<string, Vec3>();
@@ -118,6 +128,24 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
       },
     };
   }
+  // Posições das entidades dos outros jogadores (não de `by`) no tick fracionário `at`, pelo rastro do servidor.
+  const rewound = (by: string, at: number) => {
+    const out = new Map<string, Vec3>();
+    const Owner = componentById('NetOwner');
+    const a = trail.get(Math.floor(at)), b = trail.get(Math.ceil(at)) ?? a;
+    if (!a || !Owner) return out;
+    const k = at - Math.floor(at);
+    for (const [id, p] of a) {
+      if (!world.exists(id)) continue;
+      const e = world.entity(id);
+      if (!e.has(Owner)) continue;
+      const net = e.read(Owner) as { player: string; view?: string };
+      if (net.player === by || net.view === 'present') continue;
+      const q = b?.get(id) ?? p;
+      out.set(id, { x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k, z: p.z + (q.z - p.z) * k });
+    }
+    return out;
+  };
   const history = new Map<number, NetState>();
   let next = 1;
   let lastSnapshot = 0;
@@ -177,7 +205,7 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
       } else if (m.t === 'ping' && typeof m.id === 'number') {
         send(c, { t: 'pong', id: m.id, late: c.late });
       } else if (m.t === 'input' && c.player && Number.isInteger(m.tick)) {
-        c.queue.push({ tick: m.tick, values: m.values, snap: typeof m.snap === 'number' ? m.snap : -1, ...(Number.isInteger(m.view) ? { view: m.view } : {}), ...(validHits(m.hits) ? { hits: m.hits } : {}), ...(validKeyed(m.keyed) ? { keyed: m.keyed } : {}) });
+        c.queue.push({ tick: m.tick, values: m.values, snap: typeof m.snap === 'number' ? m.snap : -1, ...(finite(m.view) && (m.view as number) >= 0 ? { view: m.view as number } : {}), ...(validHits(m.hits) ? { hits: m.hits } : {}), ...(validKeyed(m.keyed) ? { keyed: m.keyed } : {}) });
         if (typeof m.snap === 'number') c.snap = m.snap;
         c.latest = Math.max(c.latest, m.tick);
       }
@@ -201,13 +229,15 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
     c.claims = due.flatMap((q) => q.hits ?? []);
     c.keyed = Object.assign({}, ...due.map((q) => q.keyed ?? {}));
     // O que o jogador via: o snapshot mais novo que tinha, ou o tick em que desenhava os outros (interpolação, no passado).
-    const snaps = due.map((q) => (q.view !== undefined && q.view >= 0 ? Math.min(q.view, q.snap >= 0 ? q.snap : q.view) : q.snap)).filter((x) => x >= 0);
+    const snaps = due.map((q) => (q.view !== undefined && q.view >= 0 ? Math.min(Math.floor(q.view), q.snap >= 0 ? q.snap : q.view) : q.snap)).filter((x) => x >= 0);
+    const seen = due.at(-1)!.view;
+    if (seen !== undefined) c.viewAt = seen;
     c.view = { from: snaps.length ? Math.min(...snaps) : due.at(-1)!.tick, to: due.at(-1)!.tick };
   }
 
   return {
     connect(link, profile = {}) {
-      conns.push({ link, player: null, profile, queue: [], ack: -1, latest: -1, snap: -1, late: 0, claims: [], keyed: {}, view: { from: 0, to: 0 } });
+      conns.push({ link, player: null, profile, queue: [], ack: -1, latest: -1, snap: -1, late: 0, claims: [], keyed: {}, view: { from: 0, to: 0 }, viewAt: -1 });
     },
     tick() {
       for (const c of [...conns]) {

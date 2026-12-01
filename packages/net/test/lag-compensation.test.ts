@@ -8,12 +8,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { World, defineComponent, defineInput, defineListener, defineScene, defineSystem, t } from '@vibe-engine/core';
 import { Collider2D, Transform2D, raycast } from '@vibe-engine/2d';
-import { NetPlayerJoined, createClock, createLoopback, createNetClient, createNetServer, type Link, type NetServerOptions } from '@vibe-engine/net';
+import { NetOwner, NetPlayerJoined, createClock, createLoopback, createNetClient, createNetServer, type Link, type NetServerOptions } from '@vibe-engine/net';
 
 const controls = defineInput({ move: { type: 'axis' }, fire: { type: 'button' } });
 const Shooter = defineComponent('LcShooter', { owner: t.string(), hits: t.int() });
 const Runner = defineComponent('LcRunner', { owner: t.string() });
 const FROM = { x: 0, y: 100 };
+/** Alvo com `NetOwner`: desenhado no passado (interpolado) na tela do atirador. */
+let owned = false;
 const RAY = { from: FROM, dir: { x: 1, y: 0 }, range: 300 };
 
 const scene = defineScene({
@@ -40,7 +42,7 @@ const scene = defineScene({
   ],
   listeners: [defineListener('lc.join', (on) => on(NetPlayerJoined, ({ player }, { world }) => {
     if (player === 'p1') world.spawn('shooter-p1', [Transform2D(FROM), Collider2D.box({ width: 8, height: 8 }), Shooter({ owner: 'p1' })]);
-    else world.spawn(`runner-${player}`, [Transform2D({ x: 100, y: 40 }), Collider2D.box({ width: 6, height: 6 }), Runner({ owner: player })]);
+    else world.spawn(`runner-${player}`, [Transform2D({ x: 100, y: 40 }), Collider2D.box({ width: 6, height: 6 }), Runner({ owner: player }), ...(owned ? [NetOwner({ player })] : [])]);
   }))],
   setup() {},
 });
@@ -118,4 +120,37 @@ test('a forged hit (target claimed where it never was) is refused', async () => 
   assert.equal(serverY(m.sw), 40);
   assert.equal(m.sw.entity('shooter-p1').read(Shooter).hits, 0);
   assert.equal(m.server.stats.hitsRejected, 1);
+});
+
+test('rewind mode: the server puts other players back where the shooter drew them (interpolated) and ignores what the client claims', async () => {
+  owned = true;
+  try {
+    // O alvo atravessa a linha do tiro e segue; o atirador o vê na linha ~20 ticks depois do servidor.
+    const crossing = async (lagCompensation: NonNullable<NetServerOptions['lagCompensation']>) => {
+      const m = await match({ lagCompensation });
+      m.runner.client.input.set('move', 1);
+      let fired = -1;
+      for (let i = 0; i < 120; i++) {
+        if (fired < 0 && seen(m.shooter.world)) { m.shooter.client.input.press('fire'); fired = i; }
+        m.tick();
+      }
+      assert.ok(fired >= 0, 'the shooter saw the runner on the line');
+      return m.sw.entity('shooter-p1').read(Shooter).hits;
+    };
+    assert.equal(await crossing(false), 0, 'without lag compensation the runner is long gone on the server');
+    assert.equal(await crossing({ mode: 'rewind' }), 1, 'rewind: the shot the shooter saw counts');
+
+    // Trapaça dentro da tolerância do modo validate (28 px da linha): no rewind não vale.
+    const forge = (msg: { t: string; hits?: unknown }) => { if (msg.t === 'input' && msg.hits) msg.hits = [[{ entity: 'runner-p2', at: { x: 100, y: 100, z: 0 } }]]; };
+    for (const [mode, expected] of [['validate', 1], ['rewind', 0]] as const) {
+      const f = await match({ lagCompensation: { mode } }, forge);
+      f.sw.entity('runner-p2').write(Transform2D).y = 72;
+      for (let i = 0; i < 30; i++) f.tick();
+      f.shooter.client.input.press('fire');
+      for (let i = 0; i < 30; i++) f.tick();
+      assert.equal(f.sw.entity('shooter-p1').read(Shooter).hits, expected, `${mode}: forged hit 28 px away`);
+    }
+  } finally {
+    owned = false;
+  }
 });

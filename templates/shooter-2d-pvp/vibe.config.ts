@@ -35,5 +35,5 @@ export default defineConfig({
     },
   },
   // Multiplayer: `vibe dev` sobe o servidor autoritativo junto; cada aba do browser é um jogador.
-  net: { port: 8787 },
+  net: { port: 8787, lagCompensation: { mode: 'rewind' } },
 });

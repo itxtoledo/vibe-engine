@@ -72,7 +72,7 @@ export const info = defineCommand<InfoOutput>({
       `events: ${o.events.map((e) => e.id).join(', ') || '-'}`,
       `saves: ${o.saves.map((e) => e.id).join(', ') || '-'}`,
       `resources: ${o.resources.map((e) => e.id).join(', ') || '-'}`,
-      ...(o.net ? [`net: ${o.net.snapshotsPerSecond} snapshots/s · others drawn ${o.net.interpolation ? `${o.net.interpolation.ms} ms` : 'without interpolation'} in the past · input buffer ${o.net.targetBuffer} ticks · lag compensation ${o.net.lagCompensation ? `up to ${o.net.lagCompensation.maxTicks} ticks` : 'off'}`] : []),
+      ...(o.net ? [`net: ${o.net.snapshotsPerSecond} snapshots/s · others drawn ${o.net.interpolation ? `${o.net.interpolation.ms} ms` : 'without interpolation'} in the past · input buffer ${o.net.targetBuffer} ticks · lag compensation ${o.net.lagCompensation ? `${o.net.lagCompensation.mode}, up to ${o.net.lagCompensation.maxTicks} ticks` : 'off'}`] : []),
     ].join('\n');
   },
 });

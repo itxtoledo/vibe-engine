@@ -66,8 +66,14 @@ export interface NetConfig {
    *   deles; `'hold'` assume input neutro (menos tiros e pulos "chutados" que o outro não deu).
    */
   prediction?: { skipWhenMatching?: boolean; tolerance?: number; remote?: 'extrapolate' | 'hold' };
-  /** Lag compensation das consultas com `by` (raycast/overlap). `false` desliga. */
-  lagCompensation?: { maxTicks?: number; tolerance?: { px?: number; m?: number } } | false;
+  /**
+   * Lag compensation das consultas com `by` (raycast/overlap). `false` desliga.
+   * - `mode: 'validate'` (padrão): vale a posição que o atirador diz ter visto, se estiver a até `tolerance` do caminho real.
+   * - `mode: 'rewind'`: o servidor volta os outros jogadores (`NetOwner`) para onde o atirador os desenhava e ignora o que o
+   *   cliente diz (sem janela para inventar acerto). Para o que é desenhado no passado (personagens interpolados).
+   * - `maxRewindMs` (ou `maxTicks`): o mais longe que volta no tempo (padrão 500 ms).
+   */
+  lagCompensation?: { mode?: 'validate' | 'rewind'; maxRewindMs?: number; maxTicks?: number; tolerance?: { px?: number; m?: number } } | false;
 }
 
 /** Padrões da engine para a rede (o cliente e o servidor leem daqui; `vibe info` mostra o efetivo). */
@@ -89,6 +95,7 @@ export function effectiveNet(config: Pick<VibeConfig, 'net' | 'tickRate'>) {
   const every = server.snapshotEvery ?? NET_DEFAULTS.snapshotEvery;
   const interp = client.interpolationTicks ?? NET_DEFAULTS.interpolationTicks;
   const lag = server.lagCompensation === false ? false as const : {
+    mode: server.lagCompensation?.mode ?? 'validate',
     maxTicks: server.lagCompensation?.maxTicks ?? NET_DEFAULTS.lagCompensation.maxTicks,
     tolerance: { ...NET_DEFAULTS.lagCompensation.tolerance, ...server.lagCompensation?.tolerance },
   };
@@ -135,8 +142,9 @@ export function netConfigProblem(net: unknown): string | null {
   if (pr !== undefined && !(obj(pr, ['skipWhenMatching', 'tolerance', 'remote']) && (pr.skipWhenMatching === undefined || typeof pr.skipWhenMatching === 'boolean') && pos(pr.tolerance) && (pr.remote === undefined || pr.remote === 'extrapolate' || pr.remote === 'hold')))
     return `net.prediction: expected { skipWhenMatching?: boolean, tolerance?: number ≥ 0, remote?: 'extrapolate' | 'hold' }, got ${JSON.stringify(pr)}`;
   const lag = n.lagCompensation;
-  if (lag !== undefined && lag !== false && !(obj(lag, ['maxTicks', 'tolerance']) && int((lag as { maxTicks?: unknown }).maxTicks, 0) && tol((lag as { tolerance?: unknown }).tolerance)))
-    return `net.lagCompensation: expected false or { maxTicks?: integer ≥ 0, tolerance?: { px?: number ≥ 0, m?: number ≥ 0 } }, got ${JSON.stringify(lag)}`;
+  const lg = lag as Record<string, unknown>;
+  if (lag !== undefined && lag !== false && !(obj(lag, ['mode', 'maxRewindMs', 'maxTicks', 'tolerance']) && (lg.mode === undefined || lg.mode === 'validate' || lg.mode === 'rewind') && pos(lg.maxRewindMs) && int(lg.maxTicks, 0) && tol(lg.tolerance)))
+    return `net.lagCompensation: expected false or { mode?: 'validate' | 'rewind', maxRewindMs?: number ≥ 0, maxTicks?: integer ≥ 0, tolerance?: { px?: number ≥ 0, m?: number ≥ 0 } }, got ${JSON.stringify(lag)}`;
   return null;
 }
 
@@ -147,7 +155,7 @@ export function netConfigProblem(net: unknown): string | null {
  */
 export function netSettings(config: Pick<VibeConfig, 'net' | 'tickRate'>): {
   client: { interpolationTicks?: number; interpolationMaxTicks?: number; extrapolateTicks?: number; smoothMax?: { px?: number; m?: number }; targetBuffer?: number; prediction?: NonNullable<NetConfig['prediction']> };
-  server: { snapshotEvery?: number; lagCompensation?: NonNullable<NetConfig['lagCompensation']> };
+  server: { snapshotEvery?: number; lagCompensation?: { mode?: 'validate' | 'rewind'; maxTicks?: number; tolerance?: { px?: number; m?: number } } | false };
 } {
   const net = config.net ?? {};
   const tickMs = 1000 / (config.tickRate ?? 60);
@@ -155,7 +163,11 @@ export function netSettings(config: Pick<VibeConfig, 'net' | 'tickRate'>): {
   const server: ReturnType<typeof netSettings>['server'] = {};
   const every = net.snapshotRate !== undefined ? Math.max(1, Math.round(1000 / net.snapshotRate / tickMs)) : net.snapshotEvery;
   if (every !== undefined) server.snapshotEvery = every;
-  if (net.lagCompensation !== undefined) server.lagCompensation = net.lagCompensation;
+  if (net.lagCompensation === false) server.lagCompensation = false;
+  else if (net.lagCompensation) {
+    const { maxRewindMs, ...rest } = net.lagCompensation;
+    server.lagCompensation = { ...rest, ...(maxRewindMs !== undefined ? { maxTicks: Math.round(maxRewindMs / tickMs) } : {}) };
+  }
   if (net.interpolation === false) client.interpolationTicks = 0;
   else {
     // Sem delayMs, o atraso base são 2 intervalos de snapshot: acompanha o snapshotRate do jogo.

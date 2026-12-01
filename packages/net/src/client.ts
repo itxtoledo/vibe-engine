@@ -134,8 +134,9 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     history.set(tick, values);
     const hits = claims.get(tick);
     const keyed = keyedClaims.get(tick);
-    const view = renderAt >= 0 && delay ? { view: Math.floor(renderAt) } : {};
-    link.send({ t: 'input', tick, values, snap: snapAck, ...(hits?.length ? { hits, ...view } : {}), ...(keyed ? { keyed, ...view } : {}) });
+    // `view`: tick (fracionário) em que os outros estão desenhados; vai sempre (o servidor volta no tempo até ele no modo rewind).
+    const view = renderAt >= 0 && delay ? { view: Math.round(renderAt * 100) / 100 } : {};
+    link.send({ t: 'input', tick, values, snap: snapAck, ...view, ...(hits?.length ? { hits } : {}), ...(keyed ? { keyed } : {}) });
   };
 
   // Interpolação das entidades dos outros jogadores: a posição desenhada é a do servidor no tick

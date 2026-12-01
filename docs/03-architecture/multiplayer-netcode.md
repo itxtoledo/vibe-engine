@@ -264,6 +264,16 @@ O padrão continua 20 Hz: mais snapshots aproximam os outros do presente, mas cu
 
 Com `hold`, a previsão dos outros quase nunca bate com o servidor, então quase tudo re-simula. Por isso não é o padrão. O teto de re-simulação (`maxResimTicks` do plano) ficou de fora: o cliente que dormiu já entra direto no tick do servidor.
 
+**Parte 19 (lag compensation: o servidor volta no tempo):**
+- **`lagCompensation.mode: 'rewind'`:** nas consultas com `by`, o servidor põe as entidades dos outros jogadores (`NetOwner` com `view: 'past'`) onde estavam no tick que o atirador desenhava e ignora as posições que o cliente afirma.
+  - O tick desenhado (fracionário) vai com **todo** input (`view`), interpolado entre dois ticks do rastro do servidor.
+  - Fecha a janela de trapaça do `'validate'`, que aceita posições a até 32 px do caminho real.
+  - Teste: acerto forjado a 28 px vale no `validate` e não vale no `rewind`. Alvo atravessando a linha: sem compensação erra, com `rewind` acerta o que o atirador viu.
+- **`'validate'` continua o padrão:** serve também para entidades sem `NetOwner` (desenhadas pela previsão).
+- **`maxRewindMs`:** limite em tempo, convertido com o `tickRate`. `maxTicks` continua aceito.
+- **Template shooter:** passou para `rewind` (lutadores e armas têm `NetOwner`).
+- **Input redundante:** fica para a fase do transporte sem garantia, onde input se perde. No WebSocket ele nunca se perde.
+
 ## Código ilustrativo
 
 ```ts
