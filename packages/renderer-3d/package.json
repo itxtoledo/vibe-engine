@@ -1,6 +1,6 @@
 {
   "name": "@vibe-engine/renderer-3d",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "vibe-engine 3D renderer (Babylon.js)",
   "license": "MIT OR Apache-2.0",
   "repository": {
