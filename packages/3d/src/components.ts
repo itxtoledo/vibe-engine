@@ -74,6 +74,20 @@ export const MeshShader = defineComponent('MeshShader', {
   uniforms: uniformsField(),
 });
 
+/**
+ * Texto no mundo que segue a entidade, sempre de frente para a câmera. Estado
+ * (testável headless e sincronizado pela rede); o renderer projeta o ponto
+ * Transform3D + `offset` na tela e desenha o texto ali, na fonte do tema da UI.
+ */
+export const Label3D = defineComponent('Label3D', {
+  text: t.string(),
+  offset: t.vec3({ default: { x: 0, y: 2, z: 0 }, doc: 'm, relativo ao Transform3D' }),
+  size: t.number({ default: 12, min: 1, unit: 'px', doc: 'tamanho do texto na tela (não escala com o zoom)' }),
+  color: t.color({ default: '#1a1a1a' }),
+  background: t.optional(t.color(), { doc: 'placa atrás do texto; null = sem placa' }),
+  owner: t.string({ doc: "jogador dono (ex.: 'p1'): no cliente desse jogador, texto e placa trocam de cor" }),
+});
+
 /** Clipe do GLB tocando (estado de animação: testável e no snapshot). Trocar `clip` faz transição de `fade` s. */
 export const Animator = defineComponent('Animator', {
   clip: t.string(),

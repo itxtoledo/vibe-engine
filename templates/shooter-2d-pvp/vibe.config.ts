@@ -22,6 +22,7 @@ export default defineConfig({
         pressed: { skin: 'ui/button-pressed', padding: '4px 10px 0' },
         disabled: { opacity: 0.45 },
       },
+      input: { size: 22, padding: '2px 10px 4px', background: '#f4f4f2', border: '3px solid #1a1a1a', focused: { shadow: 'inset 0 0 0 2px #1a1a1a' } },
       panel: { skin: 'ui/panel', skinScale: 3, padding: '6px 10px', enter: 'pop' },
       title: { textAlign: 'center', size: 48, uppercase: true, letterSpacing: 2 },
       muted: { textAlign: 'center', size: 18, color: '#5a5a5a' },

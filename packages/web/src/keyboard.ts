@@ -38,6 +38,12 @@ export function actionsFromKeys(def: InputDef, keys: ReadonlySet<string>): Recor
   return out;
 }
 
+/** O evento de teclado é de alguém digitando (campo de texto): o jogo não trata a tecla como ação. */
+export function isTyping(target: unknown): boolean {
+  const t = target as { tagName?: string; isContentEditable?: boolean } | null;
+  return !!t && (t.isContentEditable === true || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+}
+
 /**
  * Direção normalizada de `from` até o ponteiro, arredondada em 2 casas (a gravação
  * fica pequena e o jogo não depende de ruído do mouse). Ponteiro em cima de `from`: [0, 0].

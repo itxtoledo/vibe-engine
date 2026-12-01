@@ -31,7 +31,7 @@ export { assetRefs } from './schema.ts';
 export type { AssetKind } from './schema.ts';
 export { AudioPlayed, MusicChanged, AudioSource, entityPosition } from './audio.ts';
 export type { AudioBus, AudioControl, AudioPoint } from './audio.ts';
-export { UiAnchor, UiStack, UiText, UiStyle, UiButton, UiImage, UiFocus, UiFocused, UiClicked, bindText, uiVisible, uiScope } from './ui.ts';
+export { UiAnchor, UiStack, UiText, UiStyle, UiButton, UiImage, UiFocus, UiFocused, UiInput, UiClicked, UiChanged, UiSubmitted, cleanText, bindText, uiVisible, uiScope } from './ui.ts';
 export type { UiCommand, UiDirection } from './ui.ts';
 export { UI_STATES, uiThemeProblem, uiThemeAssets } from './ui-theme.ts';
 export type { UiTheme, UiStyleSpec, UiStyleProps } from './ui-theme.ts';

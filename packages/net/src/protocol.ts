@@ -12,7 +12,8 @@ export type ClientMessage =
   | { t: 'leave' }
   // Lobby (antes de entrar numa sala).
   | { t: 'rooms' }
-  | { t: 'join'; protocol: number; version: string; room?: string; type?: string; create?: { type: string; name?: string; rules?: Record<string, unknown> }; rejoin?: { room: string; token: string } }
+  /** `profile`: JSON pequeno do jogador (nome...), validado pelo servidor; ignorado no `rejoin` (o servidor guarda o da entrada). */
+  | { t: 'join'; protocol: number; version: string; room?: string; type?: string; create?: { type: string; name?: string; rules?: Record<string, unknown> }; rejoin?: { room: string; token: string }; profile?: Record<string, unknown> }
   /** Input amostrado de um tick do cliente (o cliente roda à frente do servidor). */
   /** `snap`: último snapshot que o cliente tem inteiro (base para a diferença; -1 = mande o estado completo). */
   /** `hits`: o que o jogador viu acertar neste tick (uma lista por consulta com `by`, em ordem) — lag compensation. */
@@ -24,7 +25,7 @@ export type ServerMessage =
   /** Resposta ao ping. `late`: inputs deste jogador que chegaram depois do tick deles (o que mais parece perda numa conexão confiável). */
   | { t: 'pong'; id: number; late: number }
   | { t: 'welcome'; player: string; tick: number; tickRate: number; token: string; rejoined: boolean }
-  | { t: 'reject'; code: 'version-mismatch' | 'room-full' | 'room-not-found' | 'rules-invalid' | 'room-failed' | 'rejoin-expired'; message: string }
+  | { t: 'reject'; code: 'version-mismatch' | 'room-full' | 'room-not-found' | 'rules-invalid' | 'profile-invalid' | 'room-failed' | 'rejoin-expired'; message: string }
   | { t: 'rooms'; rooms: RoomInfo[]; types: Array<{ type: string; maxPlayers: number; rules: Record<string, unknown> }> }
   /** Entrou: a cena e os params da sala (o cliente abre a mesma cena com os mesmos params antes do hello). */
   | { t: 'joined'; room: RoomInfo; scene: string; params: RoomParams }

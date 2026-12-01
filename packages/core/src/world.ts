@@ -15,7 +15,7 @@ import { assetRefs, type AssetKind } from './schema.ts';
 import { AudioPlayed, MusicChanged, entityPosition, type AudioControl, type AudioPoint } from './audio.ts';
 import { ResourceOp, resourceHandle, type ResourceDef } from './resource.ts';
 import { SaveCorrupted, SaveWritten, encodeSave, memorySaveStore, readSave, saveKey, type SaveStore, type SavesApi } from './save.ts';
-import { UiButton, UiClicked, UiFocused, uiScope, uiStep, type UiCommand, type UiDirection } from './ui.ts';
+import { UiButton, UiFocused, UiInput, uiScope, uiStep, type UiCommand, type UiDirection } from './ui.ts';
 import { InputBuffer, type InputChange, type InputDef, type InputSamples, type InputState, type InputValue } from './input.ts';
 
 /** Jogador desta máquina enquanto não há rede (RFC-004). */
@@ -252,9 +252,15 @@ export class World {
     click(id: EntityId): void;
     navigate(dir: UiDirection): void;
     confirm(): void;
-    /** Botão com foco agora, ou null. */
+    /** Texto de um `UiInput` (o texto inteiro, não um pedaço): limpo, cortado em `maxLength`, vira `ui.changed`. */
+    type(id: EntityId, value: string): void;
+    /** Enter num `UiInput`: vira `ui.submitted` com o texto atual. */
+    submit(id: EntityId): void;
+    /** Põe o foco num botão ou campo (clique no campo, no browser). */
+    focus(id: EntityId): void;
+    /** Botão ou campo com foco agora, ou null. */
     focused(): EntityId | null;
-    /** Botões clicáveis agora (no painel com foco preso, se houver). */
+    /** Botões e campos que aceitam foco agora (no painel com foco preso, se houver). */
     buttons(): EntityId[];
     recorded(): UiCommand[];
     schedule(commands: readonly UiCommand[]): void;
@@ -328,6 +334,12 @@ export class World {
         this.uiQueue.push({ frame: this._frame, kind: 'click', entity: id });
       },
       navigate: (dir) => { this.uiQueue.push({ frame: this._frame, kind: 'navigate', dir }); },
+      type: (id, value) => { this.uiQueue.push({ frame: this._frame, kind: 'type', entity: this.uiInput(id, 'type'), value: String(value) }); },
+      submit: (id) => { this.uiQueue.push({ frame: this._frame, kind: 'submit', entity: this.uiInput(id, 'submit') }); },
+      focus: (id) => {
+        if (!this.entities.has(id) || ![UiButton.id, UiInput.id].some((c) => this.entities.get(id)!.components.has(c))) throw new Error(`ui.focus('${id}'): not a button or input (now: ${uiScope(this).buttons.join(', ') || 'none'})`);
+        this.uiQueue.push({ frame: this._frame, kind: 'focus', entity: id });
+      },
       confirm: () => { this.uiQueue.push({ frame: this._frame, kind: 'confirm' }); },
       focused: () => this.query(UiFocused)[0]?.id ?? null,
       buttons: () => uiScope(this).buttons,
@@ -735,8 +747,13 @@ export class World {
     this.uiLog.push(...due);
     this.external('ui', () => {
       for (const d of this.diagnostics.splice(0)) this.emit(SaveCorrupted, d);
-      uiStep(this, due, (entity) => this.emit(UiClicked, { entity }));
+      uiStep(this, due, (event, payload) => this.emit(event, payload));
     });
+  }
+
+  private uiInput(id: EntityId, verb: string): EntityId {
+    if (!this.entities.has(id) || !this.entities.get(id)!.components.has(UiInput.id)) throw new Error(`ui.${verb}('${id}'): not an input (inputs now: ${this.query(UiInput).map((e) => e.id).join(', ') || 'none'})`);
+    return id;
   }
 
   /** Passo fora dos stages (física, UI): pode emitir e fazer comandos; listeners rodam no fim. */

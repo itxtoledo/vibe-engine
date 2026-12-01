@@ -6,6 +6,7 @@ export const COLORS = ['green', 'blue', 'pink', 'yellow'] as const;
 export const Fighter = defineComponent('Fighter', {
   owner: t.string({ doc: 'id do jogador na rede (p1, p2...): de quem é o input' }),
   color: t.enum(COLORS, { default: 'green' }),
+  name: t.string({ maxLength: 16, doc: 'do perfil ao entrar (sem nome: a cor)' }),
   // Movimento (mesmos valores do platformer-2d)
   speed: t.number({ default: 130, unit: 'px/s' }),
   accel: t.number({ default: 1600, unit: 'px/s²' }),

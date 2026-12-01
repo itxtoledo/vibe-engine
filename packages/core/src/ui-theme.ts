@@ -1,6 +1,6 @@
 /**
  * Tema da UI (#134): estilos nomeados, como classes CSS, em `vibe.config.ts`
- * (`ui.styles`). Botões usam `button` e textos `text` sozinhos; qualquer
+ * (`ui.styles`). Botões usam `button`, campos `input` e textos `text` sozinhos; qualquer
  * elemento usa outros com `UiStyle({ use: 'panel' })`. Cada estilo tem
  * variantes por estado. Só visual: nada aqui entra na simulação.
  */
@@ -48,7 +48,7 @@ export interface UiTheme {
   font?: string;
   /** Cor padrão do texto. */
   color?: string;
-  /** Estilos por nome. `button` e `text` valem para todo botão e texto (mesclados com o padrão da engine). */
+  /** Estilos por nome. `button`, `input` e `text` valem para todo botão, campo e texto (mesclados com o padrão da engine). */
   styles?: Record<string, UiStyleSpec>;
 }
 

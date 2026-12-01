@@ -16,6 +16,10 @@ export const DEFAULT_THEME: Required<Pick<UiTheme, 'font' | 'color'>> & { styles
       size: 16, padding: '6px 18px', minWidth: 180, background: '#f4f4f2', color: '#1a1a1a', border: '1px solid #1a1a1a', transition: 90,
       hover: { background: '#e4e4e0' }, focused: { background: '#1a1a1a', color: '#f4f4f2' }, pressed: { scale: 0.97 }, disabled: { opacity: 0.4 },
     },
+    input: {
+      size: 16, padding: '6px 10px', minWidth: 180, background: '#ffffff', color: '#1a1a1a', border: '1px solid #1a1a1a', transition: 90,
+      focused: { shadow: 'inset 0 0 0 1px #1a1a1a' }, disabled: { opacity: 0.4 },
+    },
     panel: { background: '#f4f4f2e6', padding: 18 },
   },
 };
@@ -100,6 +104,8 @@ export function themeCss(theme: UiTheme, assets: ThemeAssets = {}): string {
     `.vibe-ui{font-family:${resolveFont(th.font, assets)};color:${th.color}}`,
     '.vibe-ui button{pointer-events:auto;font:inherit;color:inherit;cursor:pointer;white-space:pre}',
     '.vibe-ui button:disabled{cursor:default}',
+    '.vibe-ui input{pointer-events:auto;font:inherit;color:inherit;outline:none;box-sizing:border-box}',
+    '.vibe-ui input::placeholder{color:inherit;opacity:.45}',
     '.vibe-ui div:empty:not([data-image]){display:none}', // texto vazio não mostra o fundo/skin do estilo
     '@keyframes vibe-fade{from{opacity:0}}',
     '@keyframes vibe-pop{from{opacity:0;scale:.92}}',

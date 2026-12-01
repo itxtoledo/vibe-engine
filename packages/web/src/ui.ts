@@ -1,10 +1,12 @@
 /**
  * Overlay DOM da UI do jogo: desenha as entidades `Ui*` por cima do canvas.
  * Só lê o estado; clique e teclado viram `world.ui.click/navigate/confirm`
- * (o mesmo caminho de testes e agentes). Botões são <button> de verdade.
+ * (o mesmo caminho de testes e agentes). Botões são <button> de verdade; campos
+ * (`UiInput`) são <input>, e o texto digitado vai para o estado por `world.ui.type`.
  */
-import { UiAnchor, UiButton, UiFocus, UiFocused, UiImage, UiStack, UiStyle, UiText, sheetFrameRect, uiScope, uiVisible, type SpriteSheetMeta, type UiTheme, type World } from '@vibe-engine/core';
+import { UiAnchor, UiButton, UiFocus, UiFocused, UiImage, UiInput, UiStack, UiStyle, UiText, sheetFrameRect, uiScope, uiVisible, type SpriteSheetMeta, type UiTheme, type World } from '@vibe-engine/core';
 import { fontFamily, mergeTheme, themeCss } from './ui-theme.ts';
+import { isTyping } from './keyboard.ts';
 
 export interface UiOverlay {
   render(world: World): void;
@@ -56,7 +58,7 @@ export function createUiOverlay(opts: UiOverlayOptions): UiOverlay {
 
   // Teclado: com um painel de foco aberto, setas/WASD navegam e Enter/Espaço confirmam (o jogo não recebe essas teclas).
   const keys = (e: KeyboardEvent) => {
-    if (!uiScope(opts.world).trap) return;
+    if (isTyping(e.target) || !uiScope(opts.world).trap) return; // num campo, as teclas são do campo (ver `field`)
     const dir = { ArrowUp: 'prev', KeyW: 'prev', ArrowLeft: 'prev', KeyA: 'prev', ArrowDown: 'next', KeyS: 'next', ArrowRight: 'next', KeyD: 'next' }[e.code] as 'prev' | 'next' | undefined;
     if (dir) opts.world.ui.navigate(dir);
     else if (e.code === 'Enter' || e.code === 'Space') { if (!e.repeat) opts.world.ui.confirm(); }
@@ -66,13 +68,34 @@ export function createUiOverlay(opts: UiOverlayOptions): UiOverlay {
   };
   addEventListener('keydown', keys, { capture: true });
 
+  // Campo de texto: digitar vai para o estado; Enter envia; setas/Tab navegam; Esc solta o foco. Nenhuma tecla chega ao jogo.
+  const field = (el: HTMLInputElement, id: string) => {
+    el.type = 'text';
+    el.autocomplete = 'off';
+    el.spellcheck = false;
+    el.addEventListener('input', () => { if (opts.world.exists(id)) opts.world.ui.type(id, el.value); });
+    el.addEventListener('focus', () => { if (opts.world.exists(id) && opts.world.ui.focused() !== id) opts.world.ui.focus(id); });
+    el.addEventListener('mousedown', (ev) => ev.stopPropagation()); // clique no campo não vira tiro
+    el.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      const dir = { ArrowUp: 'prev', ArrowDown: 'next', Tab: ev.shiftKey ? 'prev' : 'next' }[ev.code] as 'prev' | 'next' | undefined;
+      if (ev.code === 'Enter') { if (!ev.repeat && opts.world.exists(id)) opts.world.ui.submit(id); }
+      else if (ev.code === 'Escape') el.blur();
+      else if (dir) opts.world.ui.navigate(dir);
+      else return;
+      ev.preventDefault();
+    });
+  };
+  let lastFocused: string | null = null;
+
   const element = (world: World, id: string): { el: HTMLElement; key: string } => {
     const e = world.entity(id);
-    const key = e.has(UiButton) ? 'button' : e.has(UiImage) ? 'image' : 'div';
+    const key = e.has(UiButton) ? 'button' : e.has(UiInput) ? 'input' : e.has(UiImage) ? 'image' : 'div';
     let n = nodes.get(id);
     if (!n || n.key !== key) {
       n?.el.remove();
-      const el = document.createElement(key === 'button' ? 'button' : 'div');
+      const el = document.createElement(key === 'button' ? 'button' : key === 'input' ? 'input' : 'div');
+      if (key === 'input') field(el as HTMLInputElement, id);
       el.dataset.ui = id;
       if (key === 'image') el.dataset.image = '';
       if (key === 'button') {
@@ -87,7 +110,7 @@ export function createUiOverlay(opts: UiOverlayOptions): UiOverlay {
 
   return {
     render(world) {
-      const ui = world.query().filter((e) => e.has(UiAnchor) || e.has(UiStack) || e.has(UiText) || e.has(UiButton) || e.has(UiImage) || e.has(UiFocus));
+      const ui = world.query().filter((e) => e.has(UiAnchor) || e.has(UiStack) || e.has(UiText) || e.has(UiButton) || e.has(UiInput) || e.has(UiImage) || e.has(UiFocus));
       const ids = new Set(ui.map((e) => e.id));
       for (const [id, n] of nodes) if (!ids.has(id)) { n.el.remove(); nodes.delete(id); }
       for (const e of ui) {
@@ -98,7 +121,7 @@ export function createUiOverlay(opts: UiOverlayOptions): UiOverlay {
         el.style.display = uiVisible(world, e.id) ? '' : 'none';
         const use = e.has(UiStyle) ? e.read(UiStyle).use.split(/\s+/).filter(Boolean) : [];
         for (const name of use) if (!styles.has(name) && !warned.has(name)) { warned.add(name); console.warn(`[vibe] ${e.id}: style '${name}' is not in ui.styles of vibe.config.ts`); }
-        const className = [e.has(UiButton) ? 'button' : e.has(UiText) ? 'text' : '', ...use].filter(Boolean).map((n) => `vibe-s-${n}`).join(' ');
+        const className = [e.has(UiButton) ? 'button' : e.has(UiInput) ? 'input' : e.has(UiText) ? 'text' : '', ...use].filter(Boolean).map((n) => `vibe-s-${n}`).join(' ');
         if (el.className !== className) el.className = className;
 
         if (e.has(UiAnchor) && parent === root) {
@@ -123,6 +146,16 @@ export function createUiOverlay(opts: UiOverlayOptions): UiOverlay {
           (el as HTMLButtonElement).disabled = b.disabled;
           el.toggleAttribute('data-focused', e.has(UiFocused));
         }
+        if (e.has(UiInput)) {
+          const f = e.read(UiInput);
+          const input = el as HTMLInputElement;
+          // Com o campo em uso, quem manda no texto é quem digita (o estado chega um tick depois).
+          if (document.activeElement !== input && input.value !== f.value) input.value = f.value;
+          if (input.placeholder !== f.placeholder) input.placeholder = f.placeholder;
+          if (input.maxLength !== f.maxLength) input.maxLength = f.maxLength;
+          input.disabled = f.disabled;
+          input.toggleAttribute('data-focused', e.has(UiFocused));
+        }
         if (e.has(UiImage)) {
           const img = e.read(UiImage);
           const url = opts.assets?.[img.asset];
@@ -139,6 +172,15 @@ export function createUiOverlay(opts: UiOverlayOptions): UiOverlay {
             backgroundPosition: frame ? `-${frame.x * scale}px -${frame.y * scale}px` : '0 0',
           });
         }
+      }
+      // O foco do DOM segue o do estado só quando ele muda (navegação): clicar num campo pede o foco pelo caminho inverso.
+      const focused = world.query(UiFocused)[0]?.id ?? null;
+      if (focused !== lastFocused) {
+        const now = focused ? nodes.get(focused) : undefined;
+        const before = lastFocused ? nodes.get(lastFocused) : undefined;
+        if (now?.key === 'input') now.el.focus();
+        else if (before?.key === 'input' && document.activeElement === before.el) before.el.blur();
+        lastFocused = focused;
       }
       // Ordem de spawn dentro de cada pai. Só mexe no DOM se a ordem estiver errada:
       // reinserir um botão a cada frame cancela o clique (mousedown e mouseup em nós "diferentes").

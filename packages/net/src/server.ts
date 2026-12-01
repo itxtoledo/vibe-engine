@@ -57,6 +57,7 @@ function distanceToPath(p: Vec3, path: Position[]): number {
 interface Connection {
   link: Link;
   player: string | null;
+  profile: Record<string, unknown>;
   queue: Array<{ tick: number; values: Record<string, InputValue>; snap: number; hits?: HitClaim[][] }>;
   /** Acertos que o jogador viu nos inputs aplicados neste tick (consumidos em ordem pelas consultas com `by`). */
   claims: HitClaim[][];
@@ -71,7 +72,8 @@ interface Connection {
 }
 
 export interface NetServer {
-  connect(link: Link): void;
+  /** `profile`: perfil já validado (o hub valida pelo `profile` da sala); vai em `NetPlayerJoined` e é guardado para a volta. */
+  connect(link: Link, profile?: Record<string, unknown>): void;
   /** Um tick: lê mensagens, aplica inputs do tick, roda a simulação, manda snapshot. */
   tick(): void;
   /** Jogadores na sala, inclusive os que caíram e ainda podem voltar (a vaga é deles). */
@@ -112,6 +114,7 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
   let next = 1;
   let lastSnapshot = 0;
   const tokens = new Map<string, string>(); // jogador → token
+  const profiles = new Map<string, Record<string, unknown>>(); // jogador → perfil (vale na volta com o token)
   const away = new Map<string, number>(); // jogador → tick em que perde a vaga
   const grace = opts.reconnectGraceTicks ?? 600;
   const token = () => globalThis.crypto.randomUUID();
@@ -133,7 +136,7 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
           away.delete(back);
           c.player = back;
           send(c, { t: 'welcome', player: back, tick: world.frame, tickRate: world.tickRate, token: tokens.get(back)!, rejoined: true });
-          world.inject(NetPlayerBack, { player: back });
+          world.inject(NetPlayerBack, { player: back, profile: profiles.get(back) ?? {} });
           continue;
         }
         if (m.token) {
@@ -151,12 +154,14 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
         }
         c.player = `p${next++}`;
         tokens.set(c.player, token());
+        profiles.set(c.player, c.profile);
         send(c, { t: 'welcome', player: c.player, tick: world.frame, tickRate: world.tickRate, token: tokens.get(c.player)!, rejoined: false });
-        world.inject(NetPlayerJoined, { player: c.player });
+        world.inject(NetPlayerJoined, { player: c.player, profile: c.profile });
       } else if (m.t === 'leave' && c.player) {
         // Saiu de propósito: vaga liberada na hora; a conexão volta para o lobby.
         world.inject(NetPlayerLeft, { player: c.player });
         tokens.delete(c.player);
+        profiles.delete(c.player);
         conns.splice(conns.indexOf(c), 1);
         const rest = c.link.receive();
         opts.onRelease?.(rest.length ? prefixed(c.link, rest) : c.link);
@@ -191,8 +196,8 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
   }
 
   return {
-    connect(link) {
-      conns.push({ link, player: null, queue: [], ack: -1, latest: -1, snap: -1, late: 0, claims: [], view: { from: 0, to: 0 } });
+    connect(link, profile = {}) {
+      conns.push({ link, player: null, profile, queue: [], ack: -1, latest: -1, snap: -1, late: 0, claims: [], view: { from: 0, to: 0 } });
     },
     tick() {
       for (const c of [...conns]) {
@@ -208,7 +213,7 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
         }
         read(c);
       }
-      for (const [p, until] of [...away]) if (world.frame >= until) { away.delete(p); tokens.delete(p); world.inject(NetPlayerLeft, { player: p }); }
+      for (const [p, until] of [...away]) if (world.frame >= until) { away.delete(p); tokens.delete(p); profiles.delete(p); world.inject(NetPlayerLeft, { player: p }); }
       for (const c of conns) if (c.player) apply(c);
       world.step(1);
       for (const c of conns) c.claims = []; // o que não foi usado neste tick não vale para o próximo

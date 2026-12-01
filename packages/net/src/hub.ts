@@ -25,7 +25,7 @@ interface Instance {
   name: string;
   rules: Record<string, unknown>;
   net: NetServer | null;
-  pending: Array<{ link: Link; rest: unknown[] }>;
+  pending: Array<{ link: Link; rest: unknown[]; profile?: Record<string, unknown> }>;
   empty: number;
   failed: string | null;
   /** Uma das `open` do tipo: nunca fecha. */
@@ -65,10 +65,10 @@ export function createRoomHub(opts: RoomHubOptions): RoomHub {
   }
   for (const def of opts.rooms) for (let i = 0; i < def.open; i++) create(def, undefined, undefined, true);
 
-  function admit(r: Instance, link: Link, rest: unknown[], rejoin = false) {
+  function admit(r: Instance, link: Link, rest: unknown[], rejoin = false, profile?: Record<string, unknown>) {
     if (!rejoin && info(r).players >= r.def.maxPlayers) return send(link, { t: 'reject', code: 'room-full', message: `room '${r.name}' is full (${r.def.maxPlayers} players)` });
     lobby.splice(lobby.indexOf(link), 1);
-    r.pending.push({ link, rest });
+    r.pending.push({ link, rest, ...(profile ? { profile } : {}) });
   }
 
   function lobbyMessage(link: Link, m: ClientMessage, rest: unknown[]) {
@@ -82,23 +82,32 @@ export function createRoomHub(opts: RoomHubOptions): RoomHub {
         if (!r) return send(link, { t: 'reject', code: 'room-not-found', message: `room '${m.rejoin.room}' is closed` });
         return admit(r, link, rest, true);
       }
+      // Perfil do jogador: validado na fronteira, antes de criar ou ocupar a sala.
+      const profileFor = (def: RoomDef<any>): Record<string, unknown> | null => {
+        try { return def.resolveProfile(m.profile); } catch (err) { send(link, { t: 'reject', code: 'profile-invalid', message: (err as Error).message }); return null; }
+      };
       if (m.create) {
         const def = opts.rooms.find((d) => d.id === m.create!.type);
         if (!def) return send(link, { t: 'reject', code: 'room-not-found', message: `no room type '${m.create.type}' (types: ${opts.rooms.map((d) => d.id).join(', ')})` });
+        const profile = profileFor(def);
+        if (!profile) return;
         let r: Instance;
         try { r = create(def, m.create.name, m.create.rules); } catch (err) { return send(link, { t: 'reject', code: 'rules-invalid', message: (err as Error).message }); }
-        return admit(r, link, rest);
+        return admit(r, link, rest, false, profile);
       }
       if (m.room) {
         const r = instances.find((x) => x.id === m.room && !x.failed);
         if (!r) return send(link, { t: 'reject', code: 'room-not-found', message: `no open room '${m.room}'` });
-        return admit(r, link, rest);
+        const profile = profileFor(r.def);
+        return profile ? admit(r, link, rest, false, profile) : undefined;
       }
       // Entrada rápida: a sala do tipo com mais gente que ainda tem vaga; senão, uma nova.
       const def = opts.rooms.find((d) => d.id === (m.type ?? opts.rooms[0]?.id));
       if (!def) return send(link, { t: 'reject', code: 'room-not-found', message: `no room type '${m.type}'` });
+      const profile = profileFor(def);
+      if (!profile) return;
       const open = instances.filter((x) => x.def === def && !x.failed && info(x).players < def.maxPlayers).sort((a, b) => info(b).players - info(a).players);
-      admit(open[0] ?? create(def), link, rest);
+      admit(open[0] ?? create(def), link, rest, false, profile);
     }
   }
 
@@ -122,7 +131,7 @@ export function createRoomHub(opts: RoomHubOptions): RoomHub {
         if (!r.net) continue;
         for (const p of r.pending.splice(0)) {
           send(p.link, { t: 'joined', room: info(r), scene: r.def.scene, params: params(r) });
-          r.net.connect(prefixed(p.link, p.rest)); // o hello chega pelo mesmo link
+          r.net.connect(prefixed(p.link, p.rest), p.profile); // o hello chega pelo mesmo link
         }
         r.net.tick();
         r.empty = r.net.players.length === 0 && r.pending.length === 0 ? r.empty + 1 : 0;

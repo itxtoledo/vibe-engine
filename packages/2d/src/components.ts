@@ -86,6 +86,21 @@ export const Sprite = defineComponent('Sprite', {
 });
 
 /**
+ * Texto no mundo que segue a entidade: nome do jogador, dano, placa. Estado
+ * (testável headless e sincronizado pela rede); o renderer desenha acima do Transform2D,
+ * com a mesma interpolação do sprite, na fonte do tema da UI, e some junto com o
+ * sprite (`alpha` 0 ou entidade escondida).
+ */
+export const Label2D = defineComponent('Label2D', {
+  text: t.string(),
+  offset: t.vec2({ default: { x: 0, y: -16 }, doc: 'px, relativo ao Transform2D (y negativo = acima)' }),
+  size: t.number({ default: 12, min: 1, unit: 'px', doc: 'tamanho do texto na tela (não escala com o zoom)' }),
+  color: t.color({ default: '#1a1a1a' }),
+  background: t.optional(t.color(), { doc: 'placa atrás do texto; null = sem placa' }),
+  owner: t.string({ doc: "jogador dono (ex.: 'p1'): no cliente desse jogador, texto e placa trocam de cor" }),
+});
+
+/**
  * Shader no sprite (#125): um filtro (`flash`, `outline`, `dissolve`, `palette`... ou um
  * `*.shader.ts`). Systems escrevem os uniforms (`uniforms.amount = hit / 10`), então o
  * efeito é estado: aparece no observe e dá para testar headless. O renderer só lê.

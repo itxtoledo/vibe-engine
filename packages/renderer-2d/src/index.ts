@@ -5,9 +5,10 @@
  */
 import { Application, Assets, Container, Filter, GlProgram, Graphics, Rectangle, Sprite as PixiSprite, Texture, UniformGroup } from 'pixi.js';
 import { PostEffect, SHADER_PRESETS, compileGlsl, createEventFeed, createRandom, fnv1a, shaderUseProblem, sheetFrameCount, sheetFrameRect, uniformValues, type ShaderDef, type ShaderOrigin, type SpriteSheetMeta, type World } from '@vibe-engine/core';
-import { Camera2D, ParticleEmitter2D, RigidBody2D, Sprite, SpriteShader, Tilemap, Transform2D, particleConfig, spawnParticles, stepParticles, type Particle, type ParticleConfig } from '@vibe-engine/2d';
+import { Camera2D, Label2D, ParticleEmitter2D, RigidBody2D, Sprite, SpriteShader, Tilemap, Transform2D, particleConfig, spawnParticles, stepParticles, type Particle, type ParticleConfig } from '@vibe-engine/2d';
 import { cameraStart, cameraStep, type CamState } from './camera.ts';
 import { FILTER_VERTEX, filterPrelude } from './shader.ts';
+import { createLabelLayer } from './labels.ts';
 
 /** Lado do chunk do tilemap no render, em tiles. */
 const TILE_CHUNK = 32;
@@ -158,6 +159,19 @@ export async function createRenderer2D(opts: Renderer2DOptions): Promise<Rendere
     return (ch(16) << 16) | (ch(8) << 8) | ch(0);
   };
   let clock = 0; // segundos de render, para o shake
+  const labels = createLabelLayer(opts.parent, app.canvas, opts.width);
+  /** Rótulos (Label2D): depois da câmera, no mesmo ponto interpolado do sprite; somem com ele. */
+  const drawLabels = (world: World, at: (id: string, tr: typeof Transform2D.Type) => { x: number; y: number }) => {
+    labels.begin();
+    for (const e of world.query(Transform2D, Label2D)) {
+      const l = e.read(Label2D);
+      const alpha = e.has(Sprite) ? e.read(Sprite).alpha : 1;
+      if (!e.visible || !l.text || alpha <= 0) continue;
+      const p = at(e.id, e.read(Transform2D));
+      labels.draw(e.id, l, scene.position.x + (p.x + l.offset.x) * scene.scale.x, scene.position.y + (p.y + l.offset.y) * scene.scale.y, l.owner !== '' && l.owner === world.localPlayer, alpha);
+    }
+    labels.end();
+  };
 
   const spriteFrame = (world: World, id: string, s: typeof Sprite.Type): number => {
     if (!s.animation) { anims.delete(id); return s.frame; }
@@ -363,7 +377,7 @@ export async function createRenderer2D(opts: Renderer2DOptions): Promise<Rendere
       posts.forEach((p, i) => { postFx[i]!.uniforms = p.pe.uniforms; });
 
       const cam = world.query(Camera2D)[0];
-      if (!cam) { scene.position.set(0, 0); scene.scale.set(1); camCurr = camPrev = null; listen = { kind: '2d', x: opts.width / 2, y: opts.height / 2, halfWidth: opts.width / 2 }; updateFx(world); return; }
+      if (!cam) { scene.position.set(0, 0); scene.scale.set(1); camCurr = camPrev = null; listen = { kind: '2d', x: opts.width / 2, y: opts.height / 2, halfWidth: opts.width / 2 }; updateFx(world); drawLabels(world, at); return; }
       const c = cam.read(Camera2D);
       const followed = c.follow && world.exists(c.follow) && world.entity(c.follow).has(Transform2D) ? world.entity(c.follow) : null;
       const fixed = cam.has(Transform2D) ? cam.read(Transform2D) : { x: opts.width / 2, y: opts.height / 2 };
@@ -396,8 +410,10 @@ export async function createRenderer2D(opts: Renderer2DOptions): Promise<Rendere
       scene.position.set(opts.width / 2 - (camera.x + sx) * c.zoom, opts.height / 2 - (camera.y + sy) * c.zoom);
       if (opts.pixelPerfect) scene.position.set(Math.round(scene.position.x), Math.round(scene.position.y));
       updateFx(world);
+      drawLabels(world, at);
     },
     destroy() {
+      labels.destroy();
       app.destroy(true, { children: true });
     },
   };

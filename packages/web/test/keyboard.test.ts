@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defineInput } from '@vibe-engine/core';
-import { actionsFromKeys } from '../src/keyboard.ts';
+import { actionsFromKeys, isTyping } from '../src/keyboard.ts';
 
 const map = defineInput({
   move: { type: 'axis', keyboard: { negative: ['ArrowLeft', 'KeyA'], positive: ['ArrowRight', 'KeyD'] } },
@@ -26,4 +26,12 @@ test('mouse buttons map to buttons; pointerAim is a rounded unit vector', async 
   assert.deepEqual(actionsFromKeys(def, new Set()), { fire: false });
   assert.deepEqual(pointerAim({ x: 0, y: 0 }, { x: 30, y: 40 }), [0.6, 0.8]);
   assert.deepEqual(pointerAim({ x: 5, y: 5 }, { x: 5, y: 5 }), [0, 0]);
+});
+
+test('isTyping: keys typed into a text field are not game input', () => {
+  assert.equal(isTyping({ tagName: 'INPUT' }), true);
+  assert.equal(isTyping({ tagName: 'TEXTAREA' }), true);
+  assert.equal(isTyping({ tagName: 'DIV', isContentEditable: true }), true);
+  assert.equal(isTyping({ tagName: 'BUTTON' }), false);
+  assert.equal(isTyping(null), false);
 });

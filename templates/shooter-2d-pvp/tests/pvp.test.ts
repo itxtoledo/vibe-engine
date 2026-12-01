@@ -3,12 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createWorld, loadProject, openScene } from '@vibe-engine/cli';
-import { UiButton, type World } from '@vibe-engine/core';
-import { Tilemap, Transform2D, RigidBody2D } from '@vibe-engine/2d';
+import { UiButton, UiInput, UiText, memorySaveStore, type World } from '@vibe-engine/core';
+import { Label2D, Tilemap, Transform2D, RigidBody2D } from '@vibe-engine/2d';
 import { NetJoinRoom, NetJoined, NetPlayerJoined, createRoomClient, createRoomHub, createClock, createLoopback, createNetClient, createNetServer, type NetClient } from '@vibe-engine/net';
 import { Fighter } from '../src/components/fighter.component.ts';
 import { Arena, Gun, Tracer } from '../src/components/gun.component.ts';
 import ArenaRoom from '../src/rooms/arena.room.ts';
+import { PlayerSave } from '../src/saves/player.save.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -204,4 +205,53 @@ test('bazooka: the server rocket blows a hole in the ground (bedrock stays), p2 
   m.a.client.input.press('fire');
   m.run(30);
   assert.equal(fighter(m.sw, 'p2').hp, before - 3, `the blast took 3 hp (hp ${fighter(m.sw, 'p2').hp})`);
+});
+
+test('player names: typed in the lobby (saved for the next visit), sent as profile, shown above each fighter and on both scoreboards', async () => {
+  const project = await loadProject(root);
+  const clock = createClock();
+  const hub = createRoomHub({ rooms: [ArenaRoom], createWorld: async (def, params) => { const w = await createWorld(project, 1); await w.start(def.scene, params); return w; } });
+  await hub.ready();
+  const stores = [memorySaveStore(), memorySaveStore()];
+  const clients = await Promise.all(stores.map(async (saves, i) => {
+    const net = createLoopback(clock, { latencyMs: 30, seed: i + 1 });
+    hub.connect(net.server);
+    const world = await openScene(root, { saves });
+    return { world, rc: createRoomClient(world, net.client) };
+  }));
+  const run = async (n: number) => { for (let i = 0; i < n; i++) { clock.advance(1000 / 60); hub.tick(); for (const c of clients) c.rc.tick(); await new Promise((r) => setImmediate(r)); } };
+  const [a, b] = clients as [typeof clients[0], typeof clients[0]];
+  await run(5);
+  assert.equal(a.world.ui.focused(), 'lobby/name', 'the name field has focus when the lobby opens');
+  a.world.ui.type('lobby/name', '  Sergio ');
+  b.world.ui.type('lobby/name', 'Ana\u0007');
+  await run(2);
+  a.world.ui.submit('lobby/name'); // Enter = entrar rápido
+  await run(40);
+  b.world.ui.click('lobby/quick');
+  await run(60);
+  assert.deepEqual([a.rc.phase, b.rc.phase], ['room', 'room']);
+  const sw = hub.world('arena-1')!;
+  for (const w of [sw, a.world, b.world]) {
+    assert.deepEqual([fighter(w, 'p1').name, fighter(w, 'p2').name], ['Sergio', 'Ana'], 'cleaned by the server, same everywhere');
+    assert.deepEqual([w.entity('fighter-p1').read(Label2D).text, w.entity('fighter-p2').read(Label2D).text], ['Sergio', 'Ana']);
+  }
+  assert.equal(a.world.entity('fighter-p1').read(Label2D).owner, 'p1', 'the renderer swaps colors on the label of the local player');
+  const board = (w: World) => w.entity('scoreboard').read(UiText).text;
+  assert.match(board(a.world), /^> Sergio +0\/0$/m);
+  assert.match(board(a.world), /^ {2}Ana +0\/0$/m);
+  assert.match(board(b.world), /^> Ana +0\/0$/m);
+  assert.match(board(b.world), /^ {2}Sergio +0\/0$/m);
+  // Próxima visita: o lobby abre com o nome salvo.
+  const again = await openScene(root, { saves: stores[0]! });
+  assert.equal(again.entity('lobby/name').read(UiInput).value, 'Sergio');
+  assert.equal(again.saves.load(PlayerSave).name, 'Sergio');
+});
+
+test('player names: no name typed means the fighter is called by its color', async () => {
+  const w = await openScene(root, { scene: 'arena' });
+  w.inject(NetPlayerJoined, { player: 'p2', profile: ArenaRoom.resolveProfile({ name: '   ' }) });
+  w.step(1);
+  assert.equal(fighter(w, 'p2').name, 'blue');
+  assert.equal(w.entity('fighter-p2').read(Label2D).text, 'blue');
 });

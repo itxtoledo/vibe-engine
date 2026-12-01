@@ -28,6 +28,8 @@ export interface RoomClientOptions extends NetClientOptions {
   session?: { load(): RoomSession | null; save(s: RoomSession | null): void };
   /** Tentativas de reconexão (uma a cada 500 ms). Padrão 20 (10 s, o tempo que o servidor guarda a vaga). */
   reconnectAttempts?: number;
+  /** Perfil mandado ao entrar quando o pedido não traz um (`NetJoinRoom({ profile })` vence). */
+  profile?: Record<string, unknown>;
 }
 
 export interface RoomClient {
@@ -37,7 +39,7 @@ export interface RoomClient {
   readonly net: NetClient | null;
   /** Pedidos diretos (o mesmo que emitir os eventos). */
   listRooms(): void;
-  join(request: { room?: string; type?: string; create?: { type: string; name?: string; rules?: Record<string, unknown> } }): void;
+  join(request: { room?: string; type?: string; create?: { type: string; name?: string; rules?: Record<string, unknown> }; profile?: Record<string, unknown> }): void;
   leave(): void;
   /** Derruba a conexão atual (testes e agentes: simular queda de rede; a reconexão segue o fluxo normal). */
   dropConnection(): void;
@@ -58,7 +60,7 @@ export function createRoomClient(world: World, firstLink: Link, opts: RoomClient
   const save = (s: RoomSession | null) => { session = s; opts.session?.save(s); };
   const send = (r: JoinRequest) => link.send({ t: 'join', protocol: PROTOCOL, version, ...r });
   const listRooms = () => link.send({ t: 'rooms' });
-  const join: RoomClient['join'] = (r) => { if (phase === 'lobby') send(r); };
+  const join: RoomClient['join'] = (r) => { if (phase === 'lobby') send(r.profile || !opts.profile ? r : { ...r, profile: opts.profile }); };
 
   const toLobby = async (why?: { code: string; message: string }) => {
     net = null;

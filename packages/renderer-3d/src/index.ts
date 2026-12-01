@@ -36,8 +36,9 @@ import '@babylonjs/loaders/glTF/index.js';
 import '@babylonjs/core/Meshes/thinInstanceMesh.js';
 import '@babylonjs/core/Culling/ray.js'; // side effect: scene.createPickingRay (screenToWorld)
 import { PostEffect, SHADER_PRESETS, colorToVec4, compileGlsl, shaderUseProblem, uniformValues, type ShaderDef, type ShaderOrigin, type World } from '@vibe-engine/core';
-import { Animator, BlockGrid, Camera3D, Light3D, Mesh, MeshShader, Model, Transform3D } from '@vibe-engine/3d';
+import { Animator, BlockGrid, Camera3D, Label3D, Light3D, Mesh, MeshShader, Model, Transform3D } from '@vibe-engine/3d';
 import { camera3Step, type Cam3 } from './camera.ts';
+import { createLabelLayer } from './labels.ts';
 import { MESH_UNIFORMS, MESH_VERTEX, meshFragmentPrelude, meshVertexPrelude, postPrelude } from './shader.ts';
 
 export { camera3Step } from './camera.ts';
@@ -197,6 +198,7 @@ export async function createRenderer3D(opts: Renderer3DOptions): Promise<Rendere
   let listen: ReturnType<Renderer3D['listener']> = null;
   let camFrame = 0;
 
+  const labels = createLabelLayer(opts.parent, canvas, opts.width);
   const shadowCasters = () => [...views.values()].flatMap((v) => v.meshes);
 
   return {
@@ -421,8 +423,21 @@ export async function createRenderer3D(opts: Renderer3DOptions): Promise<Rendere
       }
       effects.forEach((p, i) => { posts[i]!.uniforms = p.pe.uniforms; });
       scene.render();
+      // Rótulos (Label3D): o ponto interpolado + offset projetado na tela; atrás da câmera, não aparece.
+      labels.begin();
+      const viewport = camera.viewport.toGlobal(opts.width, opts.height);
+      for (const e of world.query(Transform3D, Label3D)) {
+        const l = e.read(Label3D);
+        if (!e.visible || !l.text) continue;
+        const p = at(world, e.id, e.read(Transform3D), alpha).p.add(new Vector3(l.offset.x, l.offset.y, l.offset.z));
+        const s = Vector3.Project(p, Matrix.Identity(), scene.getTransformMatrix(), viewport);
+        if (s.z < 0 || s.z > 1) continue;
+        labels.draw(e.id, l, s.x, s.y, l.owner !== '' && l.owner === world.localPlayer);
+      }
+      labels.end();
     },
     destroy() {
+      labels.destroy();
       engine.dispose();
       canvas.remove();
     },

@@ -4,9 +4,9 @@
  * só decide quando chamar.
  */
 import type { InputValue, World } from '@vibe-engine/core';
-import { actionsFromKeys, pointerAim } from './keyboard.ts';
+import { actionsFromKeys, isTyping, pointerAim } from './keyboard.ts';
 
-export { actionsFromKeys, pointerAim } from './keyboard.ts';
+export { actionsFromKeys, isTyping, pointerAim } from './keyboard.ts';
 export { createAudioPlayer } from './audio.ts';
 export { distanceGain, spatial2D, toWebAudio, SPATIAL_DEFAULTS } from './spatial.ts';
 export type { AudioListenerState, SpatialOptions } from './spatial.ts';
@@ -59,7 +59,10 @@ export function startGame(world: World, opts: {
       if (value === true) downAt.set(action, world.frame);
     }
   };
-  const down = (e: KeyboardEvent) => { if (!e.repeat) { keys.add(e.code); syncKeys(); } };
+  const down = (e: KeyboardEvent) => {
+    if (isTyping(e.target)) { if (keys.size) { keys.clear(); syncKeys(); } return; } // digitando num campo: nada vira ação (e solta o que estava apertado)
+    if (!e.repeat) { keys.add(e.code); syncKeys(); }
+  };
   const unlock = () => opts.audio?.unlock(); // na captura: vale até para teclas e cliques que a UI consome
   const up = (e: KeyboardEvent) => { keys.delete(e.code); syncKeys(); };
   const blur = () => { keys.clear(); syncKeys(); }; // trocar de aba solta tudo

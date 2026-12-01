@@ -150,6 +150,13 @@ Pacote `@vibe-engine/net` (shared: sem DOM, sem Node), perfil `realtime-authorit
 - **`client.stats`:** `rtt`, `jitter`, `gapMs` (maior intervalo entre snapshots no último segundo), `stalls` (intervalos > 150 ms), `lateInputs`, `adjustments`. `NetClientOptions.now` troca o relógio (testes).
 - **Painel F3:** `netDebugLines(stats, player)` (net) + `createDebugPanel` (web). O `vibe dev`/`build` liga sozinho em projetos com `net`: F3 mostra e esconde (e lembra), `?debug` na URL abre direto. Fica fora da UI do jogo e da simulação.
 
+**Parte 11 (perfil do jogador ao entrar: nome):**
+- **Cliente:** `NetJoinRoom({ room | type | create, profile: { name } })`, ou `createRoomClient(world, link, { profile })` como padrão (o do pedido vence). O `profile` vai na mensagem `join` (campo opcional: o protocolo continua 1). No `rejoin` não vai: o servidor guarda o da entrada.
+- **Fronteira:** `defineRoom(id, { ..., profile: { name: t.string({ maxLength: 16 }) } })`. O hub valida antes de criar ou ocupar a sala (`RoomDef.resolveProfile`): objeto JSON de até `MAX_PROFILE_BYTES` (1024), copiado por `JSON` (sem protótipo, função ou `undefined`); com schema, cada `t.string` perde caracteres de controle e espaço nas pontas e é cortado no `maxLength` (vazio = default), e o resto é validado e completado como as regras (campo desconhecido ou tipo errado: `reject` com código `profile-invalid` e o campo na mensagem; o cliente recebe `NetFailed`). Sem schema, aceita qualquer JSON pequeno. A limpeza de texto é só no primeiro nível do perfil.
+- **Entrega:** `NetServer.connect(link, profile)`; o servidor guarda por jogador e o jogo recebe em `NetPlayerJoined { player, profile }`. Na volta com o token, `NetPlayerBack { player, profile }` traz o mesmo perfil. Os clientes veem o resultado pelo estado (o jogo põe o nome num componente).
+- **Testes:** limpeza e validação (texto longo, controle, tipo errado, campo desconhecido, grande demais, faltando → default), entrega por loopback, mantido na reconexão, padrão do `createRoomClient`, pedido recusado sem criar sala.
+- **Template `shooter-2d-pvp`:** campo de nome no lobby (preenchido pelo save `player`, salvo a cada mudança; Enter entra rápido), mandado como perfil; `Fighter.name` (sem nome: a cor), `Label2D` acima de cada lutador, placar e faixa de vitória com nomes. Teste com dois clientes conferindo nomes no servidor, nos dois clientes e nos dois placares.
+
 ## Código ilustrativo
 
 ```ts
