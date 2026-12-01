@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const ORDER = ['core', '2d', '3d', 'web', 'net', 'renderer-2d', 'renderer-3d', 'cli'];
+const ORDER = ['core', '2d', '3d', 'web', 'net', 'p2p', 'renderer-2d', 'renderer-3d', 'cli'];
 const TEMPLATES = ['platformer-2d', 'arena-3d', 'shooter-2d-pvp'];
 const SKIP = new Set(['node_modules', 'dist', '.vite', '.vibe']);
 const tsc = join(root, 'node_modules', '.bin', 'tsc');

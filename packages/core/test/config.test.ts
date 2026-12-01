@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NET_DEFAULTS, defineConfig, effectiveNet, netSettings } from '@vibe-engine/core';
+import { NET_DEFAULTS, defineConfig, effectiveNet, netConfigProblem, netSettings } from '@vibe-engine/core';
 
 test('defineConfig validates keys, dimension, tickRate, startScene, input and gravity', () => {
   const ok = defineConfig({ dimension: '2d', tickRate: 30, startScene: 'level-1', input: './src/controls.input.ts', physics: { gravity: [0, 980] } });
@@ -44,6 +44,12 @@ test('net config: every field validated with the field name; netSettings turns i
   bad({ lagCompensation: { mode: 'trust' } }, /net\.lagCompensation/);
   bad({ transport: 'udp' }, /net\.transport/);
   bad({ rtc: { ports: [5000, 4000] } }, /net\.rtc/);
+  bad({ transport: 'p2p' }, /net\.p2p: transport 'p2p' needs/);
+  bad({ transport: 'p2p', p2p: { app: 'chess' } }, /net\.p2p: expected/); // curto demais: dividiria as salas com qualquer outro programa
+  bad({ transport: 'p2p', p2p: { app: 'x'.repeat(65) } }, /net\.p2p: expected/);
+  bad({ transport: 'p2p', p2p: { app: 'my-game-3f9a6c1e7b2d4a80', maxPeers: 1 } }, /net\.p2p: expected/);
+  assert.equal(netConfigProblem({ transport: 'p2p', p2p: { app: 'my-game-3f9a6c1e7b2d4a80', maxPeers: 8 } }), null);
+  assert.equal(netSettings({ net: { transport: 'p2p', p2p: { app: 'my-game-3f9a6c1e7b2d4a80' }, rtc: { udpMux: true } } }).server.rtc, undefined, 'p2p has no WebRTC server');
   assert.equal(netSettings({ net: { rtc: { udpMux: true } } }).server.rtc, undefined, 'rtc only with transport webrtc');
   assert.deepEqual(netSettings({ net: { transport: 'webrtc', rtc: { ports: [40000, 40000], udpMux: true, iceServers: ['stun:stun.example:3478'] } } }).server.rtc, { ports: [40000, 40000], udpMux: true, iceServers: [{ urls: 'stun:stun.example:3478' }] });
   assert.deepEqual(netSettings({ net: { lagCompensation: { mode: 'rewind', maxRewindMs: 250 } } }).server.lagCompensation, { mode: 'rewind', maxTicks: 15 });

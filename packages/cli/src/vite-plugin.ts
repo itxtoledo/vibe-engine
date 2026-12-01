@@ -32,7 +32,30 @@ export function entryCode(config: VibeConfig, root: string, mode: 'dev' | 'build
     ? `import { createRenderer3D } from '@vibe-engine/renderer-3d';\nconst renderer = (o) => createRenderer3D({ parent: o.parent, width: o.width, height: o.height, assets: o.models, shaders: o.shaders, ...(o.background ? { background: o.background } : {}) });`
     : `import { createRenderer2D } from '@vibe-engine/renderer-2d';\nconst renderer = (o) => createRenderer2D({ parent: o.parent, width: o.width, height: o.height, assets: o.images, meta: o.meta, pixelPerfect: o.pixelPerfect, shaders: o.shaders, ...(o.background ? { background: o.background } : {}) });`;
   const hasRooms = existsSync(join(root, 'src')) && listTs(join(root, 'src')).some((f) => f.endsWith('.room.ts'));
-  const net = config.net ? `import { connectWebSocket, createRoomClient, netDebugLines } from '@vibe-engine/net';
+  const p2p = config.net?.transport === 'p2p';
+  // Sem servidor: a aba de quem cria a sala roda o RoomHub e os outros entram por código (pacote @vibe-engine/p2p, atyha).
+  const p2pNet = p2p ? `import { defineRoom, netDebugLines } from '@vibe-engine/net';
+import { connectP2p } from '@vibe-engine/p2p';
+let netClient;
+const found = Object.values(import.meta.glob('/src/**/*.room.ts', { eager: true, import: 'default' }));
+async function connect(world) {
+  // Como o servidor de produção: com *.room.ts, as salas do jogo; sem, uma sala única ('default') na cena inicial.
+  const rooms = found.length ? found : [defineRoom('default', { scene: config.startScene ?? Object.keys(scenes)[0], maxPlayers: config.net.maxPlayers ?? 8 })];
+  const createWorld = async (def, params) => {
+    const w = new World({ seed: 1, tickRate: config.tickRate ?? 60, scenes, ...(input ? { input } : {}) });
+${config.physics === false ? '' : '    w.setPhysics(await physics(config));\n'}    await w.start(def.scene, params);
+    return w;
+  };
+  const p2p = await connectP2p(world, {
+    app: config.net.p2p.app, ...(config.net.p2p.maxPeers ? { maxPeers: config.net.p2p.maxPeers } : {}), title: config.name ?? 'game', rooms, createWorld,
+    version: ${JSON.stringify(projectVersion(root))}, tickRate: config.tickRate ?? 60, settings: netSettings(config),
+    ...(config.startScene ? { lobbyScene: config.startScene } : {}), ...(found.length ? {} : { autoJoin: { type: 'default' } }),
+    ...(config.net.rtc?.iceServers ? { iceServers: config.net.rtc.iceServers } : {}),
+  });
+  netClient = p2p.client;
+  return () => { p2p.tick(); if (netClient.net?.rejected) throw new Error(netClient.net.rejected.message); };
+}` : '';
+  const net = p2p ? p2pNet : config.net ? `import { connectWebSocket, createRoomClient, netDebugLines } from '@vibe-engine/net';
 const NET = { url: ${JSON.stringify(config.net.url ?? (mode === 'build' ? '/ws' : null))}, port: ${config.net.port ?? DEFAULT_NET_PORT}, version: ${JSON.stringify(projectVersion(root))} };
 let netClient;
 // transport 'webrtc': input e snapshots também por um canal WebRTC sem garantia (cai para o WebSocket se não abrir).
@@ -58,7 +81,7 @@ async function connect(world) {
   const url = (ext: string) => `assetUrls(import.meta.glob('/assets/**/*.{${ext}}', { eager: true, query: '?url', import: 'default' }))`;
   return `// Gerado pelo vibe dev/build a partir do vibe.config.ts e de src/ (não editar: não existe em disco).
 import config from '/vibe.config.ts';
-import { assetMetas, assetUrls, netSettings } from '@vibe-engine/core';
+import { assetMetas, assetUrls, netSettings${p2p ? ', World' : ''} } from '@vibe-engine/core';
 import { bootGame } from '@vibe-engine/web';
 ${input ? `import input from '${input}';` : 'const input = undefined;'}
 ${physics}
@@ -158,7 +181,7 @@ export function vibePlugin(root: string, config: VibeConfig, hooks: { onCodeChan
 /** Arquivos de entrada dos pacotes que a entrada gerada importa (para o scan de dependências do Vite). */
 function engineEntries(root: string, config: VibeConfig): string[] {
   const require = createRequire(join(root, 'vibe.config.ts'));
-  const pkgs = ['@vibe-engine/core', '@vibe-engine/web', ...(config.dimension === '3d' ? ['@vibe-engine/3d', '@vibe-engine/renderer-3d'] : ['@vibe-engine/2d', '@vibe-engine/renderer-2d']), ...(config.net ? ['@vibe-engine/net'] : [])];
+  const pkgs = ['@vibe-engine/core', '@vibe-engine/web', ...(config.dimension === '3d' ? ['@vibe-engine/3d', '@vibe-engine/renderer-3d'] : ['@vibe-engine/2d', '@vibe-engine/renderer-2d']), ...(config.net ? ['@vibe-engine/net'] : []), ...(config.net?.transport === 'p2p' ? ['@vibe-engine/p2p'] : [])];
   return pkgs.flatMap((p) => { try { return [realpathSync(require.resolve(p))]; } catch { return []; } });
 }
 

@@ -21,6 +21,7 @@ export const serve = defineCommand<{ url: string; port: number; rooms: string[];
     const project = await loadProject(io.cwd);
     const net = project.config.net;
     if (!net) throw new CliError('net-not-configured', 'this project is single-player (no net in vibe.config.ts)', { source: CONFIG_FILE, hint: 'add net: {} to vibe.config.ts' });
+    if (net.transport === 'p2p') throw new CliError('net-not-configured', "net.transport is 'p2p': there is no server to run (the host's browser tab is the server)", { source: CONFIG_FILE, hint: 'vibe dev / vibe build serve the static game; players create or join a room in the page' });
     let entry: string;
     try { entry = createRequire(join(io.cwd, CONFIG_FILE)).resolve('@vibe-engine/net/node'); } catch {
       throw new CliError('net-not-configured', '@vibe-engine/net is not installed in this project', { hint: 'add @vibe-engine/net to package.json' });

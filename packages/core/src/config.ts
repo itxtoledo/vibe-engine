@@ -75,8 +75,16 @@ export interface NetConfig {
    * `'webrtc'`: input e snapshots também por um canal WebRTC sem garantia (como UDP), negociado pelo
    * WebSocket; se não abrir (UDP bloqueado), segue tudo pelo WebSocket. O servidor precisa do pacote
    * `node-datachannel` e de UDP liberado.
+   * `'p2p'`: sem servidor. A aba de quem cria a sala roda o servidor e os outros entram por um código (WebRTC pelo atyha);
+   * precisa do pacote `@vibe-engine/p2p` e de `p2p.app`. O `vibe dev` não sobe servidor e o `vibe build` não gera um.
    */
-  transport?: 'websocket' | 'webrtc';
+  transport?: 'websocket' | 'webrtc' | 'p2p';
+  /**
+   * Só com `transport: 'p2p'`. `app`: o id do jogo no atyha, **longo e aleatório** (16 a 64 caracteres, gerado uma vez; não é segredo):
+   * separa as suas salas e a lista de salas públicas das de qualquer outro programa que use o atyha. `maxPeers`: pessoas ao mesmo
+   * tempo na aba do host, ele incluído (padrão 16).
+   */
+  p2p?: { app: string; maxPeers?: number };
   /**
    * WebRTC no servidor. `ports`: faixa UDP (abrir na máquina/contêiner); `udpMux`: uma porta UDP só (a primeira
    * da faixa) para todos; `announcedIp`: IP público quando o servidor roda em Docker/NAT (ou env `VIBE_RTC_IP`);
@@ -134,7 +142,7 @@ export function effectiveNet(config: Pick<VibeConfig, 'net' | 'tickRate'>) {
   };
 }
 
-const NET_KEYS = ['port', 'url', 'maxPlayers', 'snapshotRate', 'snapshotEvery', 'interpolation', 'smoothing', 'input', 'prediction', 'transport', 'rtc', 'lagCompensation'];
+const NET_KEYS = ['port', 'url', 'maxPlayers', 'snapshotRate', 'snapshotEvery', 'interpolation', 'smoothing', 'input', 'prediction', 'transport', 'p2p', 'rtc', 'lagCompensation'];
 
 /** Primeiro problema do `net` do config (para o erro apontar o campo), ou null. */
 export function netConfigProblem(net: unknown): string | null {
@@ -161,7 +169,11 @@ export function netConfigProblem(net: unknown): string | null {
   if (pr !== undefined && !(obj(pr, ['skipWhenMatching', 'tolerance', 'remote']) && (pr.skipWhenMatching === undefined || typeof pr.skipWhenMatching === 'boolean') && pos(pr.tolerance) && (pr.remote === undefined || pr.remote === 'extrapolate' || pr.remote === 'hold')))
     return `net.prediction: expected { skipWhenMatching?: boolean, tolerance?: number ≥ 0, remote?: 'extrapolate' | 'hold' }, got ${JSON.stringify(pr)}`;
   const lag = n.lagCompensation;
-  if (n.transport !== undefined && n.transport !== 'websocket' && n.transport !== 'webrtc') return `net.transport: expected 'websocket' or 'webrtc', got ${JSON.stringify(n.transport)}`;
+  if (n.transport !== undefined && n.transport !== 'websocket' && n.transport !== 'webrtc' && n.transport !== 'p2p') return `net.transport: expected 'websocket', 'webrtc' or 'p2p', got ${JSON.stringify(n.transport)}`;
+  const p2p = n.p2p as Record<string, unknown> | undefined;
+  if (n.transport === 'p2p' && p2p === undefined) return "net.p2p: transport 'p2p' needs { app } (a long random id, e.g. 'my-game-' + 16 random hex digits)";
+  if (p2p !== undefined && !(obj(p2p, ['app', 'maxPeers']) && typeof p2p.app === 'string' && p2p.app.length >= 16 && new TextEncoder().encode(p2p.app).length <= 64 && int(p2p.maxPeers, 2)))
+    return `net.p2p: expected { app: a long random id of 16 to 64 bytes (it separates your rooms from other programs' on the public relays), maxPeers?: integer ≥ 2 }, got ${JSON.stringify(p2p)}`;
   const rt = n.rtc as Record<string, unknown> | undefined;
   const okPorts = (v: unknown) => v === undefined || (Array.isArray(v) && v.length === 2 && v.every((x) => Number.isInteger(x) && x > 0 && x < 65536) && (v[0] as number) <= (v[1] as number));
   if (rt !== undefined && !(obj(rt, ['ports', 'udpMux', 'announcedIp', 'iceServers']) && okPorts(rt.ports) && (rt.udpMux === undefined || typeof rt.udpMux === 'boolean') && (rt.announcedIp === undefined || typeof rt.announcedIp === 'string') && (rt.iceServers === undefined || (Array.isArray(rt.iceServers) && rt.iceServers.every((x) => typeof x === 'string')))))

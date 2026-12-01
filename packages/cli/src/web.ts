@@ -22,7 +22,7 @@ export const dev = defineCommand<{ url: string; dimension: string; scene: string
     const { createServer } = await import('vite');
     // O servidor do jogo só sobe depois da página: se a porta da página estiver ocupada, nada fica órfão.
     let game: ReturnType<typeof gameServer> | null = null;
-    const server = await createServer({ root: io.cwd, configFile: false, plugins: [vibePlugin(io.cwd, project.config, project.config.net ? { onCodeChange: () => { void game?.restart(); } } : {})], server: { port: flags.port as number, strictPort: true, host: flags.host as boolean }, logLevel: 'warn' });
+    const server = await createServer({ root: io.cwd, configFile: false, plugins: [vibePlugin(io.cwd, project.config, project.config.net && project.config.net.transport !== 'p2p' ? { onCodeChange: () => { void game?.restart(); } } : {})], server: { port: flags.port as number, strictPort: true, host: flags.host as boolean }, logLevel: 'warn' });
     try {
       await server.listen();
     } catch (err) {
@@ -30,7 +30,7 @@ export const dev = defineCommand<{ url: string; dimension: string; scene: string
       if ((err as { code?: string }).code === 'EADDRINUSE' || /in use/i.test((err as Error).message)) throw new CliError('port-in-use', `port ${flags.port} is in use`, { hint: `vibe dev --port ${(flags.port as number) + 1}` });
       throw err;
     }
-    if (project.config.net) game = gameServer(io.cwd, project.config.net.port ?? DEFAULT_NET_PORT);
+    if (project.config.net && project.config.net.transport !== 'p2p') game = gameServer(io.cwd, project.config.net.port ?? DEFAULT_NET_PORT);
     const url = server.resolvedUrls?.local[0] ?? `http://localhost:${flags.port}/`;
     return { url, dimension: project.config.dimension, scene: project.config.startScene ?? project.scenes[0]?.id ?? '', entry: hasOwnHtml(io.cwd) ? 'index.html' : 'generated', server: game ? `ws://127.0.0.1:${game.port}` : null };
   },
@@ -53,7 +53,7 @@ export const build = defineCommand<{ outDir: string; files: BuiltFile[]; bytes: 
     const project = await loadProject(io.cwd);
     const outDir = resolve(io.cwd, flags.out as string);
     const { build: viteBuild } = await import('vite');
-    const net = !!project.config.net;
+    const net = !!project.config.net && project.config.net.transport !== 'p2p'; // p2p: sem servidor, só o site estático
     const clientDir = net ? join(outDir, 'client') : outDir;
     try {
       if (net) (await import('node:fs')).rmSync(outDir, { recursive: true, force: true });

@@ -240,6 +240,18 @@ importers:
         specifier: 0.33.7
         version: 0.33.7
 
+  packages/p2p:
+    dependencies:
+      '@vibe-engine/core':
+        specifier: workspace:*
+        version: link:../core
+      '@vibe-engine/net':
+        specifier: workspace:*
+        version: link:../net
+      atyha:
+        specifier: 0.2.0
+        version: 0.2.0
+
   packages/renderer-2d:
     dependencies:
       '@vibe-engine/2d':
@@ -378,6 +390,18 @@ packages:
 
   '@dimforge/rapier3d-deterministic-compat@0.21.0':
     resolution: {integrity: sha512-n7JuU62Obljlgq+OeH2DHhTmRSjRzwuJPl54tS9pFIzVQyvXsO5CH+a5KkIRBtnFWDbg1Zicv9BulG0jfBAopA==}
+
+  '@noble/ciphers@2.4.0':
+    resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/curves@2.4.0':
+    resolution: {integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.4.0':
+    resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
+    engines: {node: '>= 20.19.0'}
 
   '@node-datachannel/android-arm64@0.33.7':
     resolution: {integrity: sha512-Ts3cJMNIIzPh4Z3gowWsy0PUT+Xc/k33E9VuDcB011GyLl8nbi/Il15GrAAn+kRC6YmlvF/VvvWKTwXJCYVyyw==}
@@ -671,6 +695,10 @@ packages:
     resolution: {integrity: sha512-/5NV/vDALVFDXgLmfsy9TRCBlKwO2LNBFzpzvb9iIj+jR+eSc6DLYYvVOdivT/jm7MtU6TebYuRmzEOI7w40UA==}
     engines: {node: '>=10.0.0'}
 
+  atyha@0.2.0:
+    resolution: {integrity: sha512-snLfq0km+TixF6WJoV1Vy1sA21OhShJfK7DHWTl/JtY4d9pdiIW/qmTzJXQN4InPC+4bFfQqnTA1/pOqZrmxSQ==}
+    engines: {node: '>=20'}
+
   babylonjs-gltf2interface@9.38.0:
     resolution: {integrity: sha512-FWxuPgI1HGhV5PjFdtaYj2DdN6v9IEVOrh9eYwVsaxsyZCrK+eS/5I49a05pK7rBAznSKFAjNFdsjZQikbxT6A==}
 
@@ -919,6 +947,14 @@ snapshots:
 
   '@dimforge/rapier3d-deterministic-compat@0.21.0': {}
 
+  '@noble/ciphers@2.4.0': {}
+
+  '@noble/curves@2.4.0':
+    dependencies:
+      '@noble/hashes': 2.4.0
+
+  '@noble/hashes@2.4.0': {}
+
   '@node-datachannel/android-arm64@0.33.7':
     optional: true
 
@@ -1073,6 +1109,12 @@ snapshots:
   '@webgpu/types@0.1.74': {}
 
   '@xmldom/xmldom@0.8.15': {}
+
+  atyha@0.2.0:
+    dependencies:
+      '@noble/ciphers': 2.4.0
+      '@noble/curves': 2.4.0
+      '@noble/hashes': 2.4.0
 
   babylonjs-gltf2interface@9.38.0: {}
 

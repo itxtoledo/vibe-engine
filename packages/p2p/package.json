@@ -1,0 +1,47 @@
+{
+  "name": "@vibe-engine/p2p",
+  "version": "0.1.5",
+  "description": "vibe-engine multiplayer without a server: the host's browser tab runs the game server and friends join by a room code (WebRTC through public Nostr relays, with atyha)",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sergiobanhos/vibe-engine.git",
+    "directory": "packages/p2p"
+  },
+  "homepage": "https://github.com/sergiobanhos/vibe-engine#readme",
+  "keywords": [
+    "game-engine",
+    "multiplayer",
+    "p2p",
+    "webrtc",
+    "typescript",
+    "vibe-engine"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@vibe-engine/core": "workspace:*",
+    "@vibe-engine/net": "workspace:*",
+    "atyha": "0.2.0"
+  },
+  "files": [
+    "dist",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  }
+}
