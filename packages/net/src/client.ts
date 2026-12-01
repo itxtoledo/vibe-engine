@@ -117,23 +117,29 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   // `renderAt` (entre dois snapshots), aplicada como deslocamento visual sobre a simulação prevista.
   // Assim a mira (raycast/overlap com `by`) e os rótulos usam o que a tela mostra, sem tocar no estado.
   const delay = opts.interpolationTicks ?? 6;
-    const statePositions = new Map<number, Map<string, { x: number; y: number; z: number; owner: string }>>();
+  /** Ticks no máximo para um projétil dos outros alcançar o presente (o resto do caminho ele já está certo). */
+  const MAX_CATCH_UP = 6;
+    const statePositions = new Map<number, Map<string, { x: number; y: number; z: number; owner: string; present: boolean }>>();
   const posOf = (tick: number) => {
     let m = statePositions.get(tick);
     if (m) return m;
     m = new Map();
     for (const [id, e] of states.get(tick)?.entities ?? []) {
-      const owner = (e.components.NetOwner as { player?: string } | undefined)?.player;
+      const net = e.components.NetOwner as { player?: string; view?: string } | undefined;
+      const owner = net?.player;
       if (!owner) continue;
+      const present = net.view === 'present';
       const t2 = e.components.Transform2D as { x: number; y: number } | undefined;
       const t3 = (e.components.Transform3D as { position: { x: number; y: number; z: number } } | undefined)?.position;
-      if (t2) m.set(id, { x: t2.x, y: t2.y, z: 0, owner });
-      else if (t3) m.set(id, { ...t3, owner });
+      if (t2) m.set(id, { x: t2.x, y: t2.y, z: 0, owner, present });
+      else if (t3) m.set(id, { ...t3, owner, present });
     }
     statePositions.set(tick, m);
     return m;
   };
   const interpolated = new Set<string>();
+  /** Projéteis dos outros (`view: 'present'`) saindo do ponto em que apareceram até o presente. */
+  const catchUp = new Map<string, { off: { x: number; y: number; z: number }; n: number; left: number }>();
   let renderAt = -1; // tick do servidor desenhado (fracionário)
   let delayNow = delay; // cresce na hora quando a rede segura pacotes; diminui devagar
   let calmSince = 0;
@@ -162,7 +168,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     const k = b !== undefined ? (renderAt - a) / (b - a) : 0;
     const now = positions(world);
     for (const [id, p] of pa) {
-      if (p.owner === player) continue;
+      if (p.owner === player || p.present) continue;
       const cur = now.get(id);
       if (!cur) continue;
       const q = pb?.get(id);
@@ -178,9 +184,36 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     const def = NetOwnerDef();
     if (!def) return;
     for (const e of world.query(def)) {
-      const owner = (e.read(def) as { player: string }).player;
-      if (owner !== player && !pa.has(e.id)) { world.visualHidden.add(e.id); interpolated.add(e.id); }
+      const net = e.read(def) as { player: string; view?: string };
+      if (net.player === player) continue;
+      if (net.view !== 'present') {
+        if (!pa.has(e.id)) { world.visualHidden.add(e.id); interpolated.add(e.id); }
+        continue;
+      }
+      presentView(e.id, ticks, now);
     }
+    for (const id of catchUp.keys()) if (!world.exists(id)) catchUp.delete(id);
+  };
+
+  // Projétil de outro jogador no presente de quem vê. Primeiro snapshot que o tem = onde ele apareceu
+  // (o cano, no tick do servidor); dali o desenho alcança a posição prevista em linha reta.
+  const presentView = (id: string, ticks: number[], now: ReturnType<typeof positions>) => {
+    interpolated.add(id); // desenhado aqui, não pela suavização de correção
+    let c = catchUp.get(id);
+    if (!c) {
+      const first = ticks.find((t) => posOf(t).has(id));
+      if (first === undefined) { world.visualHidden.add(id); return; } // só a previsão acha que existe: espera o servidor
+      const at = posOf(first).get(id)!;
+      const cur = now.get(id);
+      if (!cur) return;
+      const n = Math.max(1, Math.min(MAX_CATCH_UP, world.frame - first));
+      c = { off: { x: at.x - cur.x, y: at.y - cur.y, z: at.z - cur.z }, n, left: n };
+      catchUp.set(id, c);
+    }
+    if (c.left <= 0) { world.visualOffsets.delete(id); return; }
+    const k = c.left / c.n;
+    world.visualOffsets.set(id, { x: c.off.x * k, y: c.off.y * k, z: c.off.z * k });
+    c.left--;
   };
 
   const ownedBy = (id: string) => { const def = componentById('NetOwner'); return def && world.exists(id) && world.entity(id).has(def) ? (world.entity(id).read(def) as { player: string }).player : null; };

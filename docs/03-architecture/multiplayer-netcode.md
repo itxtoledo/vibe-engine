@@ -194,6 +194,17 @@ Pacote `@vibe-engine/net` (shared: sem DOM, sem Node), perfil `realtime-authorit
 - **F3:** `correções N (suas M)`, em que M conta só as suas entidades. É a previsão errando quando você leva tiro, porque o knockback é do servidor. Também mostra quanto atrás os outros estão desenhados.
 - **Limite:** a reação do inimigo (knockback, morte) chega com o atraso da interpolação (~RTT/2 + intervalo de snapshot + atraso), como em todo shooter com servidor autoritativo. O feedback do acerto é imediato.
 
+**Parte 14 (projétil no presente de quem leva):** no playtest em produção (~115 ms de RTT), continuava o "tomei tiro de uma bala que não vi". A bala dos outros era desenhada no passado do atirador, uns 16 ticks atrás do seu presente (atraso da interpolação mais o adiantamento da previsão), cerca de 90 px a 340 px/s. Medido com 19 acertos: em 4 a bala nem aparecia e em 15 estava a uns 100 px quando o dano chegava.
+- **`NetOwner({ player, view: 'present' })`:** nos outros clientes, a entidade é desenhada no presente de quem vê, e não interpolada.
+  - Ela nasce no ponto do primeiro snapshot que a contém (o cano, no tick do servidor) e alcança a posição prevista em linha reta em até 6 ticks.
+  - Enquanto nenhum snapshot a confirma (a previsão só acha que o outro atirou), fica em `visualHidden`.
+  - O padrão continua `'past'`, para personagens.
+- **No template:** a bala usa `view: 'present'` e é julgada no presente, sem `by`/`key`. Ela é lenta e dá para desviar. O rifle e a faca continuam com lag compensation.
+- **Medido:**
+  - Com lag compensation de projétil, foram 19 acertos e em 7 a bala estava a mais de 24 px.
+  - Sem ela, foram 14 acertos, só 2 longe e nenhum invisível.
+  - O teste `getting shot` cobre isso.
+
 ## Código ilustrativo
 
 ```ts

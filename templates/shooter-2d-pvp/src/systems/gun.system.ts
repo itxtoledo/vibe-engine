@@ -97,7 +97,7 @@ export const GunControl = defineSystem('gun.control', {
         Transform2D(muzzle),
         Sprite({ asset: 'sprites/bullet', layer: 4 }),
         Bullet({ owner: gun.owner, velocity: { x: dir.x * gun.bulletSpeed, y: dir.y * gun.bulletSpeed } }),
-        NetOwner({ player: gun.owner }), // a bala dos outros sai do cano que você vê (no passado)
+        NetOwner({ player: gun.owner, view: 'present' }), // nos outros clientes: no presente deles, saindo do cano que veem
       ]);
       emit(ShotFired, { gun: g.id, bullet: id, dir: { x: dir.x, y: dir.y } });
     }
@@ -105,9 +105,12 @@ export const GunControl = defineSystem('gun.control', {
 });
 
 /**
- * Balas: a cada tick varrem o trecho que vão andar com `raycast` (`by` = dono, `key` = id da bala).
- * Parede para a bala; lutador vivo (que não é o dono) leva o dano. No multiplayer o acerto vale contra
- * onde o atirador via o alvo (interpolado, no passado), confirmado pelo servidor dentro dos limites.
+ * Balas: a cada tick varrem o trecho que vão andar com `raycast`. Parede para a bala; lutador vivo
+ * (que não é o dono) leva o dano. No multiplayer a bala é julgada no presente, sem `by`: ela é lenta,
+ * dá para desviar, e quem leva o tiro vê a bala chegando (`NetOwner` com `view: 'present'`).
+ * Quem atira em alvo correndo mira um pouco à frente. Para favorecer quem atira, passe
+ * `by: b.owner, key: e.id` (o acerto vale contra onde o atirador via o alvo), ao custo de
+ * quem leva tomar às vezes de uma bala que ainda parecia longe.
  */
 export const BulletFlight = defineSystem('gun.bullets', {
   after: ['gun.control'],
@@ -118,7 +121,7 @@ export const BulletFlight = defineSystem('gun.bullets', {
       if (--b.ttl <= 0) { world.despawn(e.id); continue; }
       const t = e.write(Transform2D);
       const step = Math.hypot(b.velocity.x, b.velocity.y) * time.dt;
-      const hit = raycast(world, { from: { x: t.x, y: t.y }, dir: b.velocity, range: step, by: b.owner, key: e.id, ignore: [`fighter-${b.owner}`], filter: (x) => !x.has(Fighter) || alive(x) });
+      const hit = raycast(world, { from: { x: t.x, y: t.y }, dir: b.velocity, range: step, ignore: [`fighter-${b.owner}`], filter: (x) => !x.has(Fighter) || alive(x) });
       if (!hit) { t.x += b.velocity.x * time.dt; t.y += b.velocity.y * time.dt; continue; }
       world.despawn(e.id);
       if (world.entity(hit.entity).has(Fighter)) hurt(world, world.entity(hit.entity), b.owner, b.damage, b.velocity.x, emit);

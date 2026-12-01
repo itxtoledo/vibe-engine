@@ -285,3 +285,53 @@ test('interpolation under heavy jitter: no teleports of the other fighter; their
   assert.ok(seen.size > 0, 'the other player\'s bullets do show up');
   assert.equal(farBullets, 0, 'no bullet pops up away from the gun you see');
 });
+
+test('getting shot: the bullet that hits you is on your screen, next to you (other players\' bullets are drawn in your present)', async () => {
+  const clock = createClock();
+  const sw = await openScene(root, { scene: 'arena' });
+  const server = createNetServer(sw);
+  const cs: Array<{ world: World; client: NetClient }> = [];
+  for (const seed of [1, 2]) {
+    const net = createLoopback(clock, { latencyMs: 57, jitterMs: 10, seed }); // ~115 ms de RTT, como no servidor de produção
+    server.connect(net.server);
+    const world = await openScene(root, { scene: 'arena' });
+    cs.push({ world, client: createNetClient(world, net.client) });
+  }
+  const run = (n: number, each?: () => void) => { for (let i = 0; i < n; i++) { clock.advance(1000 / 60); server.tick(); for (const c of cs) c.client.tick(); each?.(); } };
+  run(150);
+  const [shooter, me] = cs as [typeof cs[0], typeof cs[0]];
+  const place = (p: string, x: number) => { const t = sw.entity(`fighter-${p}`).write(Transform2D); t.x = x; t.y = 12 * 18 + 6; sw.entity(`fighter-${p}`).write(RigidBody2D).velocity = { x: 0, y: 0 }; };
+  const shown = (id: string) => { const t = me.world.entity(id).read(Transform2D); const o = me.world.visualOffsets.get(id); return { x: t.x + (o?.x ?? 0), y: t.y + (o?.y ?? 0) }; };
+  const hits: Array<number | null> = [];
+  for (let round = 0; round < 6; round++) {
+    place('p1', 330);
+    place('p2', 420 + (round % 3) * 30);
+    run(40);
+    shooter.client.input.set('aim', [1, 0]);
+    shooter.client.input.set('fire', true);
+    me.client.input.set('move', round % 2 ? 1 : -1); // fugindo ou indo de encontro
+    let hp = fighter(me.world, 'p2').hp;
+    const lastSeen = new Map<string, number>();
+    run(60, () => {
+      const at = shown('fighter-p2');
+      for (const e of me.world.query()) if (e.id.startsWith('bullet-p1-') && !me.world.visualHidden.has(e.id)) { const b = shown(e.id); lastSeen.set(e.id, Math.hypot(b.x - at.x, b.y - at.y)); }
+      const now = fighter(me.world, 'p2').hp;
+      if (now < hp) {
+        const gone = [...lastSeen].filter(([id]) => !me.world.exists(id)).map(([, d]) => d);
+        hits.push(gone.length ? Math.min(...gone) : null);
+        for (const [id] of lastSeen) if (!me.world.exists(id)) lastSeen.delete(id);
+      }
+      hp = now;
+    });
+    shooter.client.input.set('fire', false);
+    me.client.input.set('move', 0);
+    run(30);
+    const f = sw.entity('fighter-p2').write(Fighter);
+    f.hp = f.maxHp;
+  }
+  assert.ok(hits.length >= 4, `p2 got hit (${hits.length} times)`);
+  assert.equal(hits.filter((d) => d === null).length, 0, 'no hit from a bullet you never saw');
+  // Corpo do lutador (~10 px) + um tick de voo: perto é < 24 px. No máximo 1 em cada 4 sai mais longe (bala ainda alcançando o presente).
+  const far = hits.filter((d) => d !== null && d > 24).length;
+  assert.ok(far <= Math.floor(hits.length / 4), `bullets far from you when they hit: ${hits.map((d) => d?.toFixed(0)).join(' ')}`);
+});

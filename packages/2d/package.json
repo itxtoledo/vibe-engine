@@ -1,6 +1,6 @@
 {
   "name": "@vibe-engine/2d",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "vibe-engine 2D: transforms, Rapier physics, tilemaps, particles, instant queries",
   "license": "MIT OR Apache-2.0",
   "repository": {
