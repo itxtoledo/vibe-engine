@@ -24,9 +24,9 @@ const Arena = defineRoom('arena', { scene: 'arena', maxPlayers: 2, rules: { kill
 
 const newWorld = () => new World({ seed: 1, input: controls, scenes: { arena, lobby } });
 
-async function setup() {
+async function setup(hubOptions: { yieldAwaySeats?: boolean } = {}) {
   const clock = createClock();
-  const hub = createRoomHub({ rooms: [Arena], version: 'v1', emptyTicks: 30, createWorld: async (def, params) => { const w = newWorld(); await w.start(def.scene, params); return w; } });
+  const hub = createRoomHub({ rooms: [Arena], version: 'v1', emptyTicks: 30, ...hubOptions, createWorld: async (def, params) => { const w = newWorld(); await w.start(def.scene, params); return w; } });
   await hub.ready();
   const clients: Array<{ world: World; rc: ReturnType<typeof createRoomClient>; seen: EventRecord[] }> = [];
   async function join(autoJoin?: { type?: string }, store: { s: RoomSession | null } = { s: null }) {
@@ -172,4 +172,27 @@ test('reconnect too late: the seat expired, so the client goes back to the lobby
   assert.equal(late.rc.phase, 'lobby');
   assert.equal(store.s, null);
   assert.equal(s.events(late, NetFailed.id).at(-1)?.code, 'rejoin-expired', 'told why');
+});
+
+test('rooms: yieldAwaySeats gives the seat of a player who dropped to whoever arrives, and the list does not count them', async () => {
+  for (const yieldAwaySeats of [false, true]) {
+    const s = await setup({ yieldAwaySeats });
+    const [a, b] = [await s.join({ type: 'arena' }), await s.join({ type: 'arena' })];
+    await s.run(25);
+    assert.equal(s.hub.rooms().find((r) => r.id === 'arena-1')!.players, 2);
+    s.drop(b); // fechou a aba: a vaga fica guardada por alguns segundos
+    await s.run(5);
+    assert.equal(s.hub.rooms().find((r) => r.id === 'arena-1')!.players, yieldAwaySeats ? 1 : 2, yieldAwaySeats ? 'a lista não conta quem caiu' : 'a vaga ainda é dele');
+    const c = await s.join();
+    c.world.inject(NetJoinRoom, { room: 'arena-1' });
+    await s.run(30);
+    if (yieldAwaySeats) {
+      assert.equal(s.events(c, NetJoined.id)[0]?.room.id, 'arena-1', 'o novo ficou com a vaga');
+      assert.equal(s.events(c, NetFailed.id).length, 0);
+      assert.ok(!s.hub.world('arena-1')!.exists('dude-p2'), 'quem caiu saiu da sala (NetPlayerLeft)');
+    } else {
+      assert.equal(s.events(c, NetFailed.id)[0]?.code, 'room-full', 'padrão: a vaga continua de quem caiu');
+    }
+    void a;
+  }
 });

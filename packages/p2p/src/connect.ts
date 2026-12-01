@@ -64,21 +64,21 @@ export async function connectP2p(world: World, o: P2pOptions): Promise<P2p> {
       if ((err as Error).name !== 'AbortError') prompt('Copie o link da sala:', url);
     }
   };
-  /** A sala na URL (`#sala=CODIGO`) e o botão de compartilhar. */
+  /** A sala na URL (`#sala=CODIGO`) e os botões de compartilhar e de QR code. */
   const publish = (code: string) => {
     history.replaceState(null, '', roomUrl(location.href, code));
-    if (!shared) { shared = true; menu.shareButton(() => void share()); }
+    if (!shared) { shared = true; menu.actions({ share: () => void share(), qr: () => menu.qr(location.href) }); }
   };
 
   const host = async (c: Extract<Choice, { role: 'host' }>): Promise<P2p> => {
     void menu.show('criando a sala', 'Abrindo a sala nos relays...');
-    const hub = createRoomHub({ rooms: o.rooms, createWorld: o.createWorld, ...(o.version ? { version: o.version } : {}), ...serverSettings });
+    const hub = createRoomHub({ rooms: o.rooms, createWorld: o.createWorld, yieldAwaySeats: true, ...(o.version ? { version: o.version } : {}), ...serverSettings });
     await hub.ready();
     const h = startP2pHost({
       hub, app: o.app, password: c.password, maxPeers: o.maxPeers ?? 16,
       ...(c.listing ? { listing: c.listing } : {}),
       ...(o.iceServers ? { iceServers: o.iceServers } : {}),
-      onOpen: (code) => { publish(code); menu.waitingFor(code, !!c.listing, { share: () => void share(), play: () => menu.hide() }); },
+      onOpen: (code) => { publish(code); menu.waitingFor(code, !!c.listing, { share: () => void share(), qr: () => menu.qr(location.href), play: () => menu.hide() }); },
     });
     ticker(tickMs, () => { hub.tick(); h.tick(); });
     const client = createRoomClient(world, h.local, clientOptions({}));

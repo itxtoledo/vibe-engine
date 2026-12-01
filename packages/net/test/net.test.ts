@@ -139,6 +139,28 @@ test('version mismatch is refused with an actionable message; leaving despawns t
   assert.equal(r.serverWorld.exists('avatar-p1'), false, 'gone after the grace period');
 });
 
+test('release: the seat of a player who dropped is freed on demand, and a newcomer takes it', async () => {
+  const r = await room();
+  const a = await r.join();
+  r.run(20);
+  const token = a.client.token;
+  a.net.client.close();
+  r.run(5);
+  assert.deepEqual(r.server.away, ['p1']);
+  assert.equal(r.server.release('p2'), false, 'only someone in the grace period can be released');
+  assert.equal(r.server.release('p1'), true);
+  assert.deepEqual(r.server.players, [], 'seat free at once, without waiting for the grace period');
+  r.run(2);
+  assert.equal(r.serverWorld.exists('avatar-p1'), false, 'NetPlayerLeft ran');
+  const b = await r.join();
+  r.run(20);
+  assert.equal(b.client.player, 'p2', 'the newcomer is a new player');
+  const back = await r.join({ token });
+  r.run(20);
+  assert.equal(back.client.player, null, 'the released player cannot come back with the old token');
+  assert.deepEqual(r.server.players, ['p2'], 'and the seat stays with the newcomer');
+});
+
 test('bandwidth and stats are observable (for agents and the network debug view)', async () => {
   const r = await room();
   const a = await r.join();

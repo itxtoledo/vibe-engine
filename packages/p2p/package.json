@@ -27,7 +27,8 @@
   "dependencies": {
     "@vibe-engine/core": "workspace:*",
     "@vibe-engine/net": "workspace:*",
-    "atyha": "0.2.0"
+    "atyha": "0.2.0",
+    "qrcode-generator": "2.0.4"
   },
   "files": [
     "dist",

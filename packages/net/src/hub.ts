@@ -17,6 +17,12 @@ export interface RoomHubOptions {
   lagCompensation?: NetServerOptions['lagCompensation'];
   /** Ticks vazia até fechar (salas além das `open`). Padrão 30 s a 60 Hz. */
   emptyTicks?: number;
+  /**
+   * Quem caiu tem a vaga guardada por alguns segundos para voltar com o token. Com isto, quem chega sem token e só encontra
+   * a sala cheia por causa de alguém que caiu fica com a vaga dele (a tolerância existe para quem volta, não para trancar a
+   * sala), e a lista de salas não conta quem caiu. Padrão false: a vaga fica até a tolerância acabar.
+   */
+  yieldAwaySeats?: boolean;
 }
 
 interface Instance {
@@ -49,7 +55,7 @@ export function createRoomHub(opts: RoomHubOptions): RoomHub {
   const counters = new Map<string, number>();
   const creating: Promise<void>[] = [];
   const send = (link: Link, m: ServerMessage) => link.send(m);
-  const info = (r: Instance): RoomInfo => ({ id: r.id, type: r.def.id, name: r.name, players: (r.net?.players.length ?? 0) + r.pending.length, maxPlayers: r.def.maxPlayers, rules: r.rules });
+  const info = (r: Instance): RoomInfo => ({ id: r.id, type: r.def.id, name: r.name, players: (r.net?.players.length ?? 0) - (opts.yieldAwaySeats ? r.net?.away.length ?? 0 : 0) + r.pending.length, maxPlayers: r.def.maxPlayers, rules: r.rules });
   const params = (r: Instance): RoomParams => ({ room: { id: r.id, type: r.def.id, name: r.name }, rules: r.rules });
 
   function create(def: RoomDef<any>, name?: string, rules?: Record<string, unknown>, fixed = false): Instance {
@@ -67,6 +73,8 @@ export function createRoomHub(opts: RoomHubOptions): RoomHub {
 
   function admit(r: Instance, link: Link, rest: unknown[], rejoin = false, profile?: Record<string, unknown>) {
     if (!rejoin && info(r).players >= r.def.maxPlayers) return send(link, { t: 'reject', code: 'room-full', message: `room '${r.name}' is full (${r.def.maxPlayers} players)` });
+    // Chegou alguém novo: a vaga de quem caiu vai para ele (quem voltar depois com o token recebe `rejoin-expired`).
+    if (!rejoin && opts.yieldAwaySeats && r.net) while (r.net.players.length + r.pending.length >= r.def.maxPlayers && r.net.away.length) r.net.release(r.net.away[0]!);
     lobby.splice(lobby.indexOf(link), 1);
     r.pending.push({ link, rest, ...(profile ? { profile } : {}) });
   }

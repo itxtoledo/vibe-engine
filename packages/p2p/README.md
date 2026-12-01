@@ -15,7 +15,7 @@ pnpm add @vibe-engine/p2p
 pnpm dev   # sem servidor: abra em duas abas; uma cria a sala, a outra entra pelo código (ou pela lista de salas públicas)
 ```
 
-O jogo continua usando o lobby e os eventos de sala de sempre (`NetListRooms`, `NetJoinRoom`, `*.room.ts`...). O `vibe dev` e o `vibe build` geram a tela inicial (criar sala, entrar por código, salas públicas) e a conexão. Detalhes e limites: `docs/03-architecture/multiplayer-netcode.md`.
+O jogo continua usando o lobby e os eventos de sala de sempre (`NetListRooms`, `NetJoinRoom`, `*.room.ts`...). O `vibe dev` e o `vibe build` geram a tela inicial (criar sala, entrar por código, salas públicas, compartilhar link e QR code) e a conexão. Detalhes e limites: `docs/03-architecture/multiplayer-netcode.md`.
 
 Peças (para quem monta a própria entrada): `connectP2p(world, opts)`, `startP2pHost(...)`, `channelLink(channel)`, `roomUrl`/`codeFromUrl`.
 

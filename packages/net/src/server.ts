@@ -94,6 +94,12 @@ export interface NetServer {
   readonly players: string[];
   /** Os que caíram e estão no tempo de tolerância. */
   readonly away: string[];
+  /**
+   * Acaba já a tolerância de um jogador que caiu: a vaga é liberada e ele sai da sala (`NetPlayerLeft`), como se o tempo
+   * tivesse passado. Para o jogo dar a vaga a quem acabou de chegar. Quem voltar depois com o token recebe `rejoin-expired`.
+   * Devolve false se ele não estava em espera.
+   */
+  release(player: string): boolean;
   /** `full` / `deltas`: snapshots mandados inteiros ou por diferença. `hitsAccepted`/`hitsRejected`: posições vistas pelos jogadores que a lag compensation aceitou ou recusou. */
   readonly stats: { lateInputs: number; snapshots: number; full: number; deltas: number; hitsAccepted: number; hitsRejected: number };
 }
@@ -301,6 +307,14 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
     },
     get players() { return [...conns.filter((c) => c.player).map((c) => c.player!), ...away.keys()]; },
     get away() { return [...away.keys()]; },
+    release(player) {
+      if (!away.has(player)) return false;
+      away.delete(player);
+      tokens.delete(player);
+      profiles.delete(player);
+      world.inject(NetPlayerLeft, { player });
+      return true;
+    },
     stats,
   };
 }

@@ -1,5 +1,6 @@
 /** A tela antes do jogo: criar sala, entrar por código ou escolher uma sala pública. DOM puro, sem CSS externo. */
 import { displayCode } from 'atyha';
+import qrcode from 'qrcode-generator';
 import type { OpenRoom } from './watch.ts';
 
 export type Choice =
@@ -18,7 +19,9 @@ const STYLE = `
 .vibe-p2p .code{font-size:30px;letter-spacing:3px;text-align:center;padding:8px 0;user-select:all}
 .vibe-p2p .error{color:#8a2f27}
 .vibe-p2p hr{border:0;border-top:1px solid #c8c8c4;margin:4px 0;width:100%}
-.vibe-p2p-share{position:fixed;top:8px;left:8px;z-index:10;font:13px ui-monospace,monospace;padding:6px 10px;border:2px solid #1a1a1a;background:#f4f4f2;color:#1a1a1a;border-radius:0;cursor:pointer}
+.vibe-p2p-actions{position:fixed;top:8px;left:8px;z-index:10;display:flex;gap:6px}
+.vibe-p2p-actions button{font:13px ui-monospace,monospace;padding:6px 10px;border:2px solid #1a1a1a;background:#f4f4f2;color:#1a1a1a;border-radius:0;cursor:pointer}
+.vibe-p2p-qr{z-index:30}.vibe-p2p-qr svg{width:100%;height:auto;background:#fff;border:2px solid #1a1a1a}.vibe-p2p-qr .card{align-items:center;text-align:center}.vibe-p2p-qr p{word-break:break-all}
 `;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -29,10 +32,12 @@ export interface Menu {
   /** Mensagem simples (uma ou mais linhas) com botões opcionais. */
   show(title: string, body: string, buttons?: Array<{ id: string; label: string }>): Promise<string | null>;
   /** Sala criada: o código, o link e um botão para entrar no jogo (o host já pode jogar sozinho, o lobby é dele). */
-  waitingFor(code: string, listed: boolean, on: { share(): void; play(): void }): void;
+  waitingFor(code: string, listed: boolean, on: { share(): void; qr(): void; play(): void }): void;
   hide(): void;
-  /** Botão de compartilhar o link, fixo no canto, depois que o jogo começa. */
-  shareButton(onClick: () => void): void;
+  /** Botões de compartilhar o link e de QR code, fixos no canto, depois que o jogo começa. */
+  actions(on: { share(): void; qr(): void }): void;
+  /** O QR code da URL, para abrir no celular (o endereço precisa ser alcançável pela rede do celular). */
+  qr(url: string): void;
 }
 
 export function createMenu(title: string): Menu {
@@ -54,16 +59,32 @@ export function createMenu(title: string): Menu {
       return new Promise((resolve) => { for (const b of card.querySelectorAll<HTMLElement>('button')) b.onclick = () => resolve(b.dataset.id!); });
     },
     waitingFor(code, listed, on) {
-      set(`<h1>sala criada</h1><p>${listed ? 'Ela aparece na lista de salas abertas. ' : ''}Passe este código ou o link para quem vai jogar com você:</p><div class="code">${displayCode(code)}</div><button class="ghost" data-share>compartilhar link</button><button data-play>entrar no jogo</button><p>Fique com esta aba aberta: ela é o servidor do jogo.</p>`);
+      set(`<h1>sala criada</h1><p>${listed ? 'Ela aparece na lista de salas abertas. ' : ''}Passe este código ou o link para quem vai jogar com você:</p><div class="code">${displayCode(code)}</div><button class="ghost" data-share>compartilhar link</button><button class="ghost" data-qr>QR code</button><button data-play>entrar no jogo</button><p>Fique com esta aba aberta: ela é o servidor do jogo.</p>`);
       $('[data-share]').onclick = on.share;
+      $('[data-qr]').onclick = on.qr;
       $('[data-play]').onclick = on.play;
     },
-    shareButton(onClick) {
-      const b = document.createElement('button');
-      b.className = 'vibe-p2p-share';
-      b.textContent = 'compartilhar link';
-      b.onclick = onClick;
-      document.body.append(b);
+    actions(on) {
+      const bar = document.createElement('div');
+      bar.className = 'vibe-p2p-actions';
+      for (const [label, fn] of [['compartilhar link', on.share], ['QR code', on.qr]] as const) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.onclick = fn;
+        bar.append(b);
+      }
+      document.body.append(bar);
+    },
+    qr(url) {
+      const code = qrcode(0, 'M');
+      code.addData(url);
+      code.make();
+      const local = /^(localhost|127\.)/.test(location.hostname);
+      const modal = document.createElement('div');
+      modal.className = 'vibe-p2p vibe-p2p-qr';
+      modal.innerHTML = `<div class="card">${code.createSvgTag({ cellSize: 6, margin: 2, scalable: true })}<p>Aponte a câmera do celular${local ? '. Atenção: este endereço é local, o celular só abre se a página estiver acessível na rede (vibe dev --host)' : ''}</p><p>${esc(url)}</p><button>fechar</button></div>`;
+      modal.querySelector('button')!.onclick = () => modal.remove();
+      document.body.append(modal);
     },
     pick(opts) {
       return new Promise((resolve) => {
