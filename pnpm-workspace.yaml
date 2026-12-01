@@ -2,5 +2,6 @@ packages:
   - packages/*
   - spikes/*
   - templates/*
+  - examples/projects/chess-p2p
 minimumReleaseAgeExclude:
   - atyha@0.2.0

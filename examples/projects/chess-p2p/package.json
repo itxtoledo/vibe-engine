@@ -1,0 +1,25 @@
+{
+  "name": "@vibe-engine/example-chess-p2p",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vibe dev",
+    "build": "vibe build",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@vibe-engine/2d": "workspace:*",
+    "@vibe-engine/core": "workspace:*",
+    "@vibe-engine/net": "workspace:*",
+    "@vibe-engine/p2p": "workspace:*",
+    "@vibe-engine/renderer-2d": "workspace:*",
+    "@vibe-engine/web": "workspace:*"
+  },
+  "devDependencies": {
+    "@vibe-engine/cli": "workspace:*",
+    "vite": "8.4.0"
+  }
+}

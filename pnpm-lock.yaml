@@ -182,6 +182,34 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  examples/projects/chess-p2p:
+    dependencies:
+      '@vibe-engine/2d':
+        specifier: workspace:*
+        version: link:../../../packages/2d
+      '@vibe-engine/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@vibe-engine/net':
+        specifier: workspace:*
+        version: link:../../../packages/net
+      '@vibe-engine/p2p':
+        specifier: workspace:*
+        version: link:../../../packages/p2p
+      '@vibe-engine/renderer-2d':
+        specifier: workspace:*
+        version: link:../../../packages/renderer-2d
+      '@vibe-engine/web':
+        specifier: workspace:*
+        version: link:../../../packages/web
+    devDependencies:
+      '@vibe-engine/cli':
+        specifier: workspace:*
+        version: link:../../../packages/cli
+      vite:
+        specifier: 8.4.0
+        version: 8.4.0(@types/node@26.6.11)
+
   packages/2d:
     dependencies:
       '@dimforge/rapier2d-deterministic-compat':

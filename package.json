@@ -8,8 +8,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "node --test \"packages/*/test/**/*.test.ts\" \"templates/*/tests/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p examples/projects/chess-p2p",
+    "test": "node --test \"packages/*/test/**/*.test.ts\" \"templates/*/tests/**/*.test.ts\" \"examples/projects/chess-p2p/tests/**/*.test.ts\"",
     "check": "pnpm typecheck && pnpm test && node scripts/sync-agent-files.ts",
     "vibe": "node packages/cli/src/bin.ts",
     "build:packages": "node scripts/build-packages.ts",
