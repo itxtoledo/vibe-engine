@@ -247,6 +247,23 @@ Com perda no TCP, os outros passam a ser desenhados ~4× mais no passado. A inte
 
 O padrão continua 20 Hz: mais snapshots aproximam os outros do presente, mas custam banda e, no TCP com perda, tremem mais. Jogo de reação rápida em rede boa pode usar `snapshotRate: 30` ou 60. O transporte sem garantia (fase 6) deve mudar essa conta.
 
+**Parte 18 (rollback só quando a previsão errou):**
+- **`prediction.skipWhenMatching`** (padrão ligado): o cliente guarda o estado previsto nos ticks em que chegam snapshots. O intervalo é deduzido dos snapshots recebidos. Se o snapshot do servidor bate com o previsto, não restaura nem re-simula.
+- **"Bate" com tolerância:** números a até `tolerance` (padrão 0,01 px/m), porque o Rapier re-simulado difere em milésimos (o estado interno dele não é restaurado). Objeto vazio conta igual a ausente (o servidor omite input vazio).
+- **Mudança fora do tick:** `world.externalWrites` conta mudanças de estado feitas fora de um tick (testes, ferramentas, código fora dos systems). Se houve alguma desde a última sincronização, reconcilia mesmo batendo; a autoridade do servidor continua valendo.
+- **`prediction.remote`:** `'extrapolate'` (padrão) repete o último input dos outros; `'hold'` usa input neutro. É opção para jogos em que o chute incomoda mais do que o custo.
+- **Medido** (template shooter, 57±20 ms, 20 s):
+
+| previsão | re-sim por snapshot | CPU do cliente p95 | correções | trancos (seus / dos outros, máx) |
+|---|---|---|---|---|
+| sem pular (antes), sem perda | 11,4 | 1,16 ms | 104 | 14,7 / 12,3 px |
+| **pular quando bate (padrão), sem perda** | **1,0** | **0,33 ms** | **20** | 14,7 / 12,3 px |
+| sem pular, 2% de perda | 12,2 | 1,61 ms | 114 | 28,3 / 15,4 px |
+| **pular quando bate, 2% de perda** | **2,1** | **1,25 ms** | **80** | 28,3 / 15,4 px |
+| `remote: 'hold'`, sem perda | 11,4 | 1,59 ms | 106 | 14,7 / 12,3 px |
+
+Com `hold`, a previsão dos outros quase nunca bate com o servidor, então quase tudo re-simula. Por isso não é o padrão. O teto de re-simulação (`maxResimTicks` do plano) ficou de fora: o cliente que dormiu já entra direto no tick do servidor.
+
 ## Código ilustrativo
 
 ```ts

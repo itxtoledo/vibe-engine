@@ -30,6 +30,14 @@ export interface NetClientOptions {
   interpolationMaxTicks?: number;
   /** Sem snapshot novo, quantos ticks os outros seguem a última direção antes de parar. Padrão 6 (100 ms). 0 = param na hora. */
   extrapolateTicks?: number;
+  /**
+   * Previsão. `skipWhenMatching` (padrão true): quando o snapshot chega igual ao que este cliente previu
+   * para aquele tick (números a até `tolerance`, padrão 0,01 px/m: a física re-simulada difere em milésimos),
+   * não restaura nem re-simula (rollback só quando errou). `remote`: como prever os
+   * outros jogadores até o próximo snapshot: `'extrapolate'` (padrão) repete o último input deles;
+   * `'hold'` assume input neutro (menos coisas "chutadas", como tiros que o outro não deu).
+   */
+  prediction?: { skipWhenMatching?: boolean; tolerance?: number; remote?: 'extrapolate' | 'hold' };
   /** Relógio em ms para o ping e os intervalos entre snapshots (padrão `performance.now`; testes passam o relógio virtual). */
   now?: () => number;
 }
@@ -50,7 +58,7 @@ export interface NetClient {
    * intervalo entre snapshots no último segundo; `stalls`: intervalos acima de 150 ms (a rede segurou pacotes).
    * `lateInputs`: inputs deste jogador que chegaram tarde no servidor.
    */
-  readonly stats: { snapshots: number; resimTicks: number; lead: number; buffer: number; corrections: number; adjustments: number; rtt: number; jitter: number; gapMs: number; stalls: number; lateInputs: number; ownCorrections: number; interpDelay: number; extrapolating: number };
+  readonly stats: { snapshots: number; resimTicks: number; lead: number; buffer: number; corrections: number; adjustments: number; rtt: number; jitter: number; gapMs: number; stalls: number; lateInputs: number; ownCorrections: number; interpDelay: number; extrapolating: number; skipped: number };
 }
 
 export function createNetClient(world: World, link: Link, opts: NetClientOptions = {}): NetClient {
@@ -64,7 +72,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   const pendingEvents: RemoteEvent[] = [];
   const history = new Map<number, Record<string, InputValue>>();
   const pending: Array<[string, InputValue | 'press']> = [];
-  const stats = { snapshots: 0, resimTicks: 0, lead: 0, buffer: 0, corrections: 0, adjustments: 0, rtt: 0, jitter: 0, gapMs: 0, stalls: 0, lateInputs: 0, ownCorrections: 0, interpDelay: 0, extrapolating: 0 };
+  const stats = { snapshots: 0, resimTicks: 0, lead: 0, buffer: 0, corrections: 0, adjustments: 0, rtt: 0, jitter: 0, gapMs: 0, stalls: 0, lateInputs: 0, ownCorrections: 0, interpDelay: 0, extrapolating: 0, skipped: 0 };
   const now = opts.now ?? (() => performance.now());
   let ticks = 0;
   let lastSnapAt = -1;
@@ -103,7 +111,20 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
       return hits;
     },
   };
-  const step = () => { calls = { frame: -1, n: 0 }; world.step(1); };
+  // Estado previsto nos ticks em que chegam snapshots: se o do servidor bater, a previsão acertou.
+  const skipMatching = opts.prediction?.skipWhenMatching ?? NET_DEFAULTS.prediction.skipWhenMatching;
+  const tolerance = opts.prediction?.tolerance ?? NET_DEFAULTS.prediction.tolerance;
+  const holdRemote = opts.prediction?.remote === 'hold';
+  const predicted = new Map<number, NetState>();
+  let snapEvery = 1; // menor intervalo entre snapshots visto (o cliente não sabe o do servidor)
+  let lastSnapTick = -1;
+  let minSnapGap = Infinity;
+  let writesSeen = world.externalWrites; // estado mudado fora de tick desde a última sincronização: não dá para pular
+  const step = () => {
+    calls = { frame: -1, n: 0 };
+    world.step(1);
+    if (skipMatching && world.frame % snapEvery === 0) predicted.set(world.frame, world.netState());
+  };
 
   const stepOnce = () => {
     const tick = world.frame;
@@ -266,7 +287,9 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     const now = world.frame;
     const before = positions(world);
     const live = world.input.live(player!); // teclas apertadas desde o último tick: não podem se perder na re-simulação
+    for (const t of predicted.keys()) if (t <= snap.tick) predicted.delete(t);
     world.restoreNetState(snap.state, { keepLiveInput: [player!] });
+    if (holdRemote) for (const p of Object.keys(snap.state.inputs.current)) if (p !== player) world.input.restoreLive({ values: {}, taps: [] }, p);
     for (const t of [...history.keys()]) if (t < snap.tick - 1) { history.delete(t); claims.delete(t); keyedClaims.delete(t); } // o servidor já tem esses
     resimulating = true;
     try {
@@ -311,6 +334,8 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
           }
           if (!state) continue;
           states.set(m.tick, state);
+          if (lastSnapTick >= 0 && m.tick > lastSnapTick) { minSnapGap = Math.min(minSnapGap, m.tick - lastSnapTick); snapEvery = minSnapGap; }
+          lastSnapTick = Math.max(lastSnapTick, m.tick);
           snapAck = Math.max(snapAck, m.tick);
           for (const t of states.keys()) if (t < m.tick - 180) { states.delete(t); statePositions.delete(t); }
           if (!latest || m.tick > latest.tick) { latest = { tick: m.tick, ack: m.ack, buffer: m.buffer, state }; stats.snapshots++; }
@@ -333,7 +358,15 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
       if (latest) {
         stats.buffer = latest.buffer;
         const before = world.frame;
-        reconcile(latest);
+        const guess = predicted.get(latest.tick);
+        if (guess !== undefined && world.externalWrites === writesSeen && same(guess, latest.state, tolerance)) {
+          // A previsão acertou este snapshot: o estado de agora já é o que a re-simulação daria.
+          stats.skipped++;
+          for (const t of predicted.keys()) if (t <= latest.tick) predicted.delete(t);
+          for (const t of [...history.keys()]) if (t < latest.tick - 1) { history.delete(t); claims.delete(t); keyedClaims.delete(t); }
+          world.addRemoteEvents(pendingEvents.splice(0));
+        } else reconcile(latest);
+        writesSeen = world.externalWrites;
         // Cliente parado (aba dormindo) fica atrás do snapshot: a reconciliação já o põe no tick do servidor.
         const skipped = Math.max(0, world.frame - before);
         // Adiantamento pela fila de input no servidor, olhando ~1 s de snapshots: o jitter da internet faz a fila
@@ -374,4 +407,18 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     get rejected() { return rejected; },
     stats,
   };
+}
+
+/** Dois estados iguais a menos de `tol` nos números; objeto vazio = ausente (o servidor omite input vazio). */
+function same(a: unknown, b: unknown, tol: number): boolean {
+  if (a === b) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= tol;
+  const empty = (v: unknown) => v === undefined || (typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 0);
+  if (empty(a) && empty(b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((x, i) => same(x, (b as unknown[])[i], tol));
+  const ka = Object.keys(a).filter((k) => !empty((a as Record<string, unknown>)[k]) || (a as Record<string, unknown>)[k] === null);
+  const kb = Object.keys(b).filter((k) => !empty((b as Record<string, unknown>)[k]) || (b as Record<string, unknown>)[k] === null);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], tol));
 }

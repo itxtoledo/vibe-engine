@@ -573,6 +573,16 @@ export class World {
   }
 
   private inTick = false;
+  private _externalWrites = 0;
+
+  /**
+   * Quantas vezes o estado foi mudado fora de um tick (spawn, despawn, write, add, remove, show, hide
+   * chamados por testes, ferramentas ou código fora dos systems). O cliente de rede usa para saber
+   * que a previsão pode não valer mais e reconciliar mesmo quando o snapshot bate com o previsto.
+   */
+  get externalWrites(): number {
+    return this._externalWrites;
+  }
 
   private tick(): void {
     this.inTick = true;
@@ -975,6 +985,7 @@ export class World {
   }
 
   private command(c: Command): void {
+    if (!this.inTick) this._externalWrites++;
     if (this.pending) this.pending.push(c);
     else this.apply(c);
   }
@@ -1037,6 +1048,7 @@ export class World {
       read: (c) => get(c),
       write: (c) => {
         const value = get(c);
+        if (!world.inTick) world._externalWrites++;
         world.written?.push({ id, def: c });
         return value;
       },
@@ -1049,8 +1061,8 @@ export class World {
       remove: (c) => { data(); world.command({ kind: 'remove', id, component: c.id }); },
       child: (name) => world.entity(`${id}/${name}`),
       spawnChild: (name, components) => world.spawn(`${id}/${name}`, components),
-      show: () => { data().hidden = false; },
-      hide: () => { data().hidden = true; },
+      show: () => { data().hidden = false; if (!world.inTick) world._externalWrites++; },
+      hide: () => { data().hidden = true; if (!world.inTick) world._externalWrites++; },
     };
   }
 }

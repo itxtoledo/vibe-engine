@@ -40,6 +40,7 @@ test('net config: every field validated with the field name; netSettings turns i
   bad({ smoothing: { teleport: { px: 'far' } } }, /net\.smoothing/);
   bad({ input: { targetBuffer: 1.5 } }, /net\.input/);
   bad({ port: 'x' }, /net\.port/);
+  bad({ prediction: { remote: 'guess' } }, /net\.prediction/);
 
   assert.deepEqual(netSettings({ net: {} }), { client: {}, server: {} }, 'nothing set: engine defaults everywhere');
   const s = netSettings({ tickRate: 60, net: { snapshotRate: 30, interpolation: { delayMs: 50 }, smoothing: { teleport: { px: 64 } }, input: { targetBuffer: 3 }, lagCompensation: false } });
@@ -51,6 +52,6 @@ test('net config: every field validated with the field name; netSettings turns i
   assert.equal(netSettings({ net: { snapshotEvery: 4, snapshotRate: 60 } }).server.snapshotEvery, 1, 'snapshotRate wins over snapshotEvery');
 
   const e = effectiveNet({ net: {} });
-  assert.deepEqual(e, { snapshotEvery: NET_DEFAULTS.snapshotEvery, snapshotsPerSecond: 20, interpolation: { ticks: 6, ms: 100, maxMs: 250, extrapolateMs: 100 }, teleport: { px: 48, m: 2 }, targetBuffer: 2, lagCompensation: { maxTicks: 30, tolerance: { px: 32, m: 1 } } });
+  assert.deepEqual(e, { snapshotEvery: NET_DEFAULTS.snapshotEvery, snapshotsPerSecond: 20, interpolation: { ticks: 6, ms: 100, maxMs: 250, extrapolateMs: 100 }, teleport: { px: 48, m: 2 }, targetBuffer: 2, prediction: { skipWhenMatching: true, tolerance: 0.01, remote: 'extrapolate' }, lagCompensation: { maxTicks: 30, tolerance: { px: 32, m: 1 } } });
   assert.equal(effectiveNet({ net: { interpolation: false } }).interpolation, false);
 });

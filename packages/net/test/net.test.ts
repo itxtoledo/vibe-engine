@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { World, createEventFeed, defineComponent, defineEvent, defineInput, defineListener, defineScene, defineSystem, t } from '@vibe-engine/core';
-import { NetPlayerJoined, NetPlayerLeft, createClock, createLoopback, createNetClient, createNetServer, type LinkConditions, type NetClient } from '@vibe-engine/net';
+import { NetPlayerJoined, NetPlayerLeft, createClock, createLoopback, createNetClient, createNetServer, type LinkConditions, type NetClient, type NetClientOptions } from '@vibe-engine/net';
 
 const controls = defineInput({ move: { type: 'axis' }, fire: { type: 'button' } });
 const Shot = defineEvent<{ owner: string; n: number }>('arena.shot');
@@ -45,11 +45,11 @@ async function room(conditions: LinkConditions = { latencyMs: 50, jitterMs: 10 }
   const server = createNetServer(serverWorld, { version: '1.0.0' });
   const hashes = new Map<number, string>();
   const clients: Peer[] = [];
-  async function join(version = '1.0.0', seed: number = clients.length + 1): Promise<Peer> {
+  async function join(version: string | NetClientOptions = '1.0.0', seed: number = clients.length + 1): Promise<Peer> {
     const net = createLoopback(clock, { ...conditions, seed });
     server.connect(net.server);
     const world = await newWorld();
-    const client = createNetClient(world, net.client, { version });
+    const client = createNetClient(world, net.client, typeof version === 'string' ? { version } : { version: '1.0.0', ...version });
     const c = { world, client, net };
     clients.push(c);
     return c;
@@ -109,7 +109,8 @@ test('the server confirms; the other client sees it; everyone converges to the s
     r.run(20); // o servidor alcança o tick em que o cliente estava
     assert.equal(hash, r.hashes.get(frame), `${c.client.player} at tick ${frame} matches the server`);
   }
-  assert.ok(a.client.stats.resimTicks > 0 && a.client.stats.lead >= 2);
+  assert.ok(a.client.stats.skipped > 0, 'snapshots the prediction got right are not re-simulated');
+  assert.ok(a.client.stats.lead >= 2);
 });
 
 test('authority: a client that edits its own state is corrected by the next snapshot', async () => {
@@ -208,4 +209,24 @@ test('loopback loss: reliable resends the lost message late and holds the ones b
   const udp = run('unreliable');
   assert.equal(udp.arrivals.length, 20 - udp.lost, 'lost messages never arrive');
   assert.ok(udp.arrivals.every((a) => a.at <= 70), 'the rest arrive on time');
+});
+
+test('prediction: skipWhenMatching re-simulates only when the prediction was wrong; off, every snapshot rolls back (same final state)', async () => {
+  const play = async (skip: boolean) => {
+    const r = await room();
+    const a = await r.join({ prediction: { skipWhenMatching: skip } });
+    await r.join();
+    r.run(30);
+    a.client.input.set('move', 1);
+    r.run(40);
+    a.client.input.set('move', 0);
+    r.run(60);
+    return { stats: a.client.stats, x: x(a.world, 'avatar-p1') };
+  };
+  const on = await play(true);
+  const off = await play(false);
+  assert.equal(off.stats.skipped, 0);
+  assert.ok(on.stats.skipped > on.stats.snapshots / 2, `most snapshots matched (${on.stats.skipped} of ${on.stats.snapshots})`);
+  assert.ok(on.stats.resimTicks < off.stats.resimTicks / 3, `re-simulated ${on.stats.resimTicks} vs ${off.stats.resimTicks} ticks`);
+  assert.ok(Math.abs(on.x - off.x) < 0.01, 'same result');
 });

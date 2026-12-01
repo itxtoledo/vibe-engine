@@ -59,6 +59,13 @@ export interface NetConfig {
   smoothing?: { teleport?: { px?: number; m?: number } };
   /** Ticks de input que o cliente tenta manter na fila do servidor (padrão 2). Mais = aguenta mais jitter, responde um pouco depois. */
   input?: { targetBuffer?: number };
+  /**
+   * Previsão no cliente.
+   * - `skipWhenMatching` (padrão true): snapshot igual ao previsto (números a até `tolerance`, padrão 0,01) não re-simula.
+   * - `remote`: como prever os outros jogadores até o próximo snapshot. `'extrapolate'` (padrão) repete o último input
+   *   deles; `'hold'` assume input neutro (menos tiros e pulos "chutados" que o outro não deu).
+   */
+  prediction?: { skipWhenMatching?: boolean; tolerance?: number; remote?: 'extrapolate' | 'hold' };
   /** Lag compensation das consultas com `by` (raycast/overlap). `false` desliga. */
   lagCompensation?: { maxTicks?: number; tolerance?: { px?: number; m?: number } } | false;
 }
@@ -69,6 +76,7 @@ export const NET_DEFAULTS = {
   interpolationTicks: 6,
   interpolationMaxTicks: 15,
   extrapolateTicks: 6,
+  prediction: { skipWhenMatching: true, tolerance: 0.01, remote: 'extrapolate' },
   targetBuffer: 2,
   teleport: { px: 48, m: 2 },
   lagCompensation: { maxTicks: 30, tolerance: { px: 32, m: 1 } },
@@ -95,11 +103,12 @@ export function effectiveNet(config: Pick<VibeConfig, 'net' | 'tickRate'>) {
     },
     teleport: { ...NET_DEFAULTS.teleport, ...client.smoothMax },
     targetBuffer: client.targetBuffer ?? NET_DEFAULTS.targetBuffer,
+    prediction: { ...NET_DEFAULTS.prediction, ...client.prediction } as { skipWhenMatching: boolean; tolerance: number; remote: 'extrapolate' | 'hold' },
     lagCompensation: lag,
   };
 }
 
-const NET_KEYS = ['port', 'url', 'maxPlayers', 'snapshotRate', 'snapshotEvery', 'interpolation', 'smoothing', 'input', 'lagCompensation'];
+const NET_KEYS = ['port', 'url', 'maxPlayers', 'snapshotRate', 'snapshotEvery', 'interpolation', 'smoothing', 'input', 'prediction', 'lagCompensation'];
 
 /** Primeiro problema do `net` do config (para o erro apontar o campo), ou null. */
 export function netConfigProblem(net: unknown): string | null {
@@ -122,6 +131,9 @@ export function netConfigProblem(net: unknown): string | null {
   if (sm !== undefined && !(obj(sm, ['teleport']) && tol((sm as { teleport?: unknown }).teleport))) return `net.smoothing: expected { teleport?: { px?: number ≥ 0, m?: number ≥ 0 } }, got ${JSON.stringify(sm)}`;
   const inp = n.input;
   if (inp !== undefined && !(obj(inp, ['targetBuffer']) && int((inp as { targetBuffer?: unknown }).targetBuffer, 0))) return `net.input: expected { targetBuffer?: integer ≥ 0 }, got ${JSON.stringify(inp)}`;
+  const pr = n.prediction as Record<string, unknown> | undefined;
+  if (pr !== undefined && !(obj(pr, ['skipWhenMatching', 'tolerance', 'remote']) && (pr.skipWhenMatching === undefined || typeof pr.skipWhenMatching === 'boolean') && pos(pr.tolerance) && (pr.remote === undefined || pr.remote === 'extrapolate' || pr.remote === 'hold')))
+    return `net.prediction: expected { skipWhenMatching?: boolean, tolerance?: number ≥ 0, remote?: 'extrapolate' | 'hold' }, got ${JSON.stringify(pr)}`;
   const lag = n.lagCompensation;
   if (lag !== undefined && lag !== false && !(obj(lag, ['maxTicks', 'tolerance']) && int((lag as { maxTicks?: unknown }).maxTicks, 0) && tol((lag as { tolerance?: unknown }).tolerance)))
     return `net.lagCompensation: expected false or { maxTicks?: integer ≥ 0, tolerance?: { px?: number ≥ 0, m?: number ≥ 0 } }, got ${JSON.stringify(lag)}`;
@@ -134,7 +146,7 @@ export function netConfigProblem(net: unknown): string | null {
  * no padrão da engine. Uma função para os dois lados, para nunca divergirem.
  */
 export function netSettings(config: Pick<VibeConfig, 'net' | 'tickRate'>): {
-  client: { interpolationTicks?: number; interpolationMaxTicks?: number; extrapolateTicks?: number; smoothMax?: { px?: number; m?: number }; targetBuffer?: number };
+  client: { interpolationTicks?: number; interpolationMaxTicks?: number; extrapolateTicks?: number; smoothMax?: { px?: number; m?: number }; targetBuffer?: number; prediction?: NonNullable<NetConfig['prediction']> };
   server: { snapshotEvery?: number; lagCompensation?: NonNullable<NetConfig['lagCompensation']> };
 } {
   const net = config.net ?? {};
@@ -154,6 +166,7 @@ export function netSettings(config: Pick<VibeConfig, 'net' | 'tickRate'>): {
   }
   if (net.smoothing?.teleport) client.smoothMax = net.smoothing.teleport;
   if (net.input?.targetBuffer !== undefined) client.targetBuffer = net.input.targetBuffer;
+  if (net.prediction) client.prediction = net.prediction;
   return { client, server };
 }
 
