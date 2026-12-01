@@ -71,6 +71,19 @@ export interface NetConfig {
    */
   prediction?: { skipWhenMatching?: boolean; tolerance?: number; remote?: 'extrapolate' | 'hold' };
   /**
+   * Transporte. `'websocket'` (padrão): tudo pelo WebSocket (TCP: pacote perdido segura os de trás).
+   * `'webrtc'`: input e snapshots também por um canal WebRTC sem garantia (como UDP), negociado pelo
+   * WebSocket; se não abrir (UDP bloqueado), segue tudo pelo WebSocket. O servidor precisa do pacote
+   * `node-datachannel` e de UDP liberado.
+   */
+  transport?: 'websocket' | 'webrtc';
+  /**
+   * WebRTC no servidor. `ports`: faixa UDP (abrir na máquina/contêiner); `udpMux`: uma porta UDP só (a primeira
+   * da faixa) para todos; `announcedIp`: IP público quando o servidor roda em Docker/NAT (ou env `VIBE_RTC_IP`);
+   * `iceServers`: URLs STUN/TURN (`'stun:stun.l.google.com:19302'`), usadas pelos dois lados.
+   */
+  rtc?: { ports?: [number, number]; udpMux?: boolean; announcedIp?: string; iceServers?: string[] };
+  /**
    * Lag compensation das consultas com `by` (raycast/overlap). `false` desliga.
    * - `mode: 'validate'` (padrão): vale a posição que o atirador diz ter visto, se estiver a até `tolerance` do caminho real.
    * - `mode: 'rewind'`: o servidor volta os outros jogadores (`NetOwner`) para onde o atirador os desenhava e ignora o que o
@@ -121,7 +134,7 @@ export function effectiveNet(config: Pick<VibeConfig, 'net' | 'tickRate'>) {
   };
 }
 
-const NET_KEYS = ['port', 'url', 'maxPlayers', 'snapshotRate', 'snapshotEvery', 'interpolation', 'smoothing', 'input', 'prediction', 'lagCompensation'];
+const NET_KEYS = ['port', 'url', 'maxPlayers', 'snapshotRate', 'snapshotEvery', 'interpolation', 'smoothing', 'input', 'prediction', 'transport', 'rtc', 'lagCompensation'];
 
 /** Primeiro problema do `net` do config (para o erro apontar o campo), ou null. */
 export function netConfigProblem(net: unknown): string | null {
@@ -148,6 +161,11 @@ export function netConfigProblem(net: unknown): string | null {
   if (pr !== undefined && !(obj(pr, ['skipWhenMatching', 'tolerance', 'remote']) && (pr.skipWhenMatching === undefined || typeof pr.skipWhenMatching === 'boolean') && pos(pr.tolerance) && (pr.remote === undefined || pr.remote === 'extrapolate' || pr.remote === 'hold')))
     return `net.prediction: expected { skipWhenMatching?: boolean, tolerance?: number ≥ 0, remote?: 'extrapolate' | 'hold' }, got ${JSON.stringify(pr)}`;
   const lag = n.lagCompensation;
+  if (n.transport !== undefined && n.transport !== 'websocket' && n.transport !== 'webrtc') return `net.transport: expected 'websocket' or 'webrtc', got ${JSON.stringify(n.transport)}`;
+  const rt = n.rtc as Record<string, unknown> | undefined;
+  const okPorts = (v: unknown) => v === undefined || (Array.isArray(v) && v.length === 2 && v.every((x) => Number.isInteger(x) && x > 0 && x < 65536) && (v[0] as number) <= (v[1] as number));
+  if (rt !== undefined && !(obj(rt, ['ports', 'udpMux', 'announcedIp', 'iceServers']) && okPorts(rt.ports) && (rt.udpMux === undefined || typeof rt.udpMux === 'boolean') && (rt.announcedIp === undefined || typeof rt.announcedIp === 'string') && (rt.iceServers === undefined || (Array.isArray(rt.iceServers) && rt.iceServers.every((x) => typeof x === 'string')))))
+    return `net.rtc: expected { ports?: [from, to], udpMux?: boolean, announcedIp?: string, iceServers?: string[] }, got ${JSON.stringify(rt)}`;
   const lg = lag as Record<string, unknown>;
   if (lag !== undefined && lag !== false && !(obj(lag, ['mode', 'maxRewindMs', 'maxTicks', 'tolerance']) && (lg.mode === undefined || lg.mode === 'validate' || lg.mode === 'rewind') && pos(lg.maxRewindMs) && int(lg.maxTicks, 0) && tol(lg.tolerance)))
     return `net.lagCompensation: expected false or { mode?: 'validate' | 'rewind', maxRewindMs?: number ≥ 0, maxTicks?: integer ≥ 0, tolerance?: { px?: number ≥ 0, m?: number ≥ 0 } }, got ${JSON.stringify(lag)}`;
@@ -161,7 +179,7 @@ export function netConfigProblem(net: unknown): string | null {
  */
 export function netSettings(config: Pick<VibeConfig, 'net' | 'tickRate'>): {
   client: { interpolationTicks?: number; interpolationMaxTicks?: number; extrapolateTicks?: number; smoothMax?: { px?: number; m?: number }; targetBuffer?: number; inputRedundancy?: number; prediction?: NonNullable<NetConfig['prediction']> };
-  server: { snapshotEvery?: number; lagCompensation?: { mode?: 'validate' | 'rewind'; maxTicks?: number; tolerance?: { px?: number; m?: number } } | false };
+  server: { snapshotEvery?: number; lagCompensation?: { mode?: 'validate' | 'rewind'; maxTicks?: number; tolerance?: { px?: number; m?: number } } | false; rtc?: { ports?: [number, number]; udpMux?: boolean; announcedIp?: string; iceServers?: Array<{ urls: string }> } };
 } {
   const net = config.net ?? {};
   const tickMs = 1000 / (config.tickRate ?? 60);
@@ -186,6 +204,10 @@ export function netSettings(config: Pick<VibeConfig, 'net' | 'tickRate'>): {
   if (net.input?.targetBuffer !== undefined) client.targetBuffer = net.input.targetBuffer;
   if (net.input?.redundancy !== undefined) client.inputRedundancy = net.input.redundancy;
   if (net.prediction) client.prediction = net.prediction;
+  if (net.transport === 'webrtc') {
+    const { iceServers, ...rest } = net.rtc ?? {};
+    server.rtc = { ...rest, ...(iceServers ? { iceServers: iceServers.map((urls) => ({ urls })) } : {}) };
+  }
   return { client, server };
 }
 

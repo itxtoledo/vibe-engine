@@ -65,3 +65,11 @@ test('net bench --mode unreliable: with datagrams, 5% loss feels like no loss (n
   assert.ok(lossy.json.own.maxJerk <= clean.json.own.maxJerk * 1.2, `own jerk ${clean.json.own.maxJerk} → ${lossy.json.own.maxJerk}`);
   assert.ok(tcp.json.own.maxJerk > lossy.json.own.maxJerk, `TCP with the same loss jerks more (${tcp.json.own.maxJerk} vs ${lossy.json.own.maxJerk})`);
 });
+
+test("build with net.transport 'webrtc': node-datachannel stays out of the bundle and goes into the Docker image with the UDP port", async () => {
+  const { dockerfile } = await import('../src/web.ts');
+  const d = dockerfile({ datachannel: '0.33.7', ports: [40000, 40000] });
+  assert.match(d, /RUN npm install --omit=dev --no-save node-datachannel@0\.33\.7/);
+  assert.match(d, /EXPOSE 8080 40000\/udp/);
+  assert.doesNotMatch(dockerfile(null), /node-datachannel|udp/);
+});

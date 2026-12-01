@@ -10,6 +10,43 @@ import type { World } from '@vibe-engine/core';
 import { createNetServer, type NetServer, type NetServerOptions } from './server.ts';
 import { createRoomHub, type RoomHub, type RoomHubOptions } from './hub.ts';
 import type { Link } from './protocol.ts';
+import { acceptRtc, type RtcOptions } from './rtc.ts';
+
+/**
+ * WebRTC no servidor (canal sem garantia para input e snapshots). Precisa do pacote opcional
+ * `node-datachannel` no projeto. `ports`: faixa de portas UDP (a VPS precisa liberar; padrão: qualquer);
+ * `udpMux`: uma porta UDP só para todas as conexões (a primeira da faixa).
+ */
+export interface ServerRtcOptions {
+  iceServers?: RTCIceServer[];
+  ports?: [number, number];
+  udpMux?: boolean;
+  /** IP público anunciado aos clientes (servidor em Docker/NAT: o contêiner só conhece o IP interno). Também lido de `VIBE_RTC_IP`. */
+  announcedIp?: string;
+}
+
+async function rtcFor(opts: ServerRtcOptions | boolean | undefined): Promise<(((link: Link) => Link) & { closeAll(): void }) | null> {
+  if (!opts) return null;
+  const o = opts === true ? {} : opts;
+  let mod: { RTCPeerConnection: RtcOptions['RTCPeerConnection'] };
+  let core: { PeerConnection: new (name: string, config: Record<string, unknown>) => unknown };
+  try {
+    mod = await import('node-datachannel/polyfill') as never;
+    core = await import('node-datachannel') as never;
+  } catch {
+    throw new Error("net: transport 'webrtc' needs the node-datachannel package on the server (pnpm add node-datachannel)");
+  }
+  let n = 0;
+  const iceServers = (o.iceServers ?? []).flatMap((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]));
+  const createPeer = () => new mod.RTCPeerConnection({
+    peerConnection: new core.PeerConnection(`vibe-${++n}`, { iceServers, ...(o.ports ? { portRangeBegin: o.ports[0], portRangeEnd: o.ports[1] } : {}), ...(o.udpMux ? { enableIceUdpMux: true } : {}) }),
+  } as RTCConfiguration);
+  const open = new Set<Link>();
+  const announcedIp = o.announcedIp ?? process.env.VIBE_RTC_IP;
+  const wrap = (link: Link) => { const l = acceptRtc(link, { RTCPeerConnection: mod.RTCPeerConnection, createPeer, ...(announcedIp ? { announcedIp } : {}) }); open.add(l); return l; };
+  // Ao fechar o servidor, fecha as conexões WebRTC (threads nativas seguram o processo vivo).
+  return Object.assign(wrap, { closeAll: () => { for (const l of open) l.close(); open.clear(); } });
+}
 
 export interface GameServer {
   readonly port: number;
@@ -40,11 +77,12 @@ export function linkFromSocket(ws: WebSocket): Link {
   };
 }
 
-export async function startGameServer(world: World, opts: NetServerOptions & { port?: number; host?: string; onError?: (err: Error) => void } = {}): Promise<GameServer> {
+export async function startGameServer(world: World, opts: NetServerOptions & { port?: number; host?: string; onError?: (err: Error) => void; rtc?: ServerRtcOptions | boolean } = {}): Promise<GameServer> {
   const net = createNetServer(world, opts);
+  const rtc = await rtcFor(opts.rtc);
   const wss = new WebSocketServer({ port: opts.port ?? 0, host: opts.host ?? '127.0.0.1', maxPayload: MAX_MESSAGE, perMessageDeflate: DEFLATE });
   await new Promise<void>((resolve, reject) => { wss.once('listening', resolve); wss.once('error', reject); });
-  wss.on('connection', (ws) => net.connect(linkFromSocket(ws)));
+  wss.on('connection', (ws) => { const link = linkFromSocket(ws); net.connect(rtc ? rtc(link) : link); });
   // Tick fixo com acumulador (como no browser): o relógio do servidor é a referência dos clientes.
   let last = performance.now();
   let acc = 0;
@@ -66,7 +104,7 @@ export async function startGameServer(world: World, opts: NetServerOptions & { p
     port: typeof address === 'object' && address ? address.port : opts.port ?? 0,
     net,
     world,
-    close: () => new Promise((resolve) => { clearInterval(timer); for (const c of wss.clients) c.terminate(); wss.close(() => resolve()); }),
+    close: () => new Promise((resolve) => { clearInterval(timer); rtc?.closeAll(); for (const c of wss.clients) c.terminate(); wss.close(() => resolve()); }),
   };
 }
 
@@ -77,14 +115,15 @@ export interface RoomServer {
 }
 
 /** Várias salas num processo: WebSocket + um loop de tick fixo que avança o lobby e todas as salas. */
-export async function startRoomServer(opts: RoomHubOptions & { port?: number; host?: string; tickRate?: number; onError?: (err: Error) => void; staticDir?: string }): Promise<RoomServer> {
+export async function startRoomServer(opts: RoomHubOptions & { port?: number; host?: string; tickRate?: number; onError?: (err: Error) => void; staticDir?: string; rtc?: ServerRtcOptions | boolean }): Promise<RoomServer> {
   const hub = createRoomHub(opts);
+  const rtc = await rtcFor(opts.rtc);
   await hub.ready();
   // Uma porta só: HTTP (cliente estático do `vibe build` e /health) + WebSocket no mesmo servidor (qualquer caminho, ex.: /ws).
   const http = createServer((req, res) => { void serveHttp(req, res, opts.staticDir, () => hub.rooms()); });
   const wss = new WebSocketServer({ server: http, maxPayload: MAX_MESSAGE, perMessageDeflate: DEFLATE });
   await new Promise<void>((ok, fail) => { http.once('error', fail); http.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', () => ok()); });
-  wss.on('connection', (ws) => hub.connect(linkFromSocket(ws)));
+  wss.on('connection', (ws) => { const link = linkFromSocket(ws); hub.connect(rtc ? rtc(link) : link); });
   const dt = 1 / (opts.tickRate ?? 60);
   let last = performance.now();
   let acc = 0;
@@ -105,7 +144,7 @@ export async function startRoomServer(opts: RoomHubOptions & { port?: number; ho
   return {
     port: typeof address === 'object' && address ? address.port : opts.port ?? 0,
     hub,
-    close: () => new Promise((done) => { clearInterval(timer); for (const c of wss.clients) c.terminate(); wss.close(() => http.close(() => done())); }),
+    close: () => new Promise((done) => { clearInterval(timer); rtc?.closeAll(); for (const c of wss.clients) c.terminate(); wss.close(() => http.close(() => done())); }),
   };
 }
 

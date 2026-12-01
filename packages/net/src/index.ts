@@ -9,6 +9,7 @@ export { createNetServer, type NetServer, type NetServerOptions } from './server
 export { createNetClient, type NetClient, type NetClientOptions } from './client.ts';
 export { createClock, createLoopback, type NetClock, type LinkConditions } from './loopback.ts';
 export { connectWebSocket } from './websocket.ts';
+export { upgradeLink, acceptRtc, type RtcOptions } from './rtc.ts';
 export { defineRoom, MAX_PROFILE_BYTES, NetListRooms, NetJoinRoom, NetRoomsListed, NetJoined, NetFailed, NetLeaveRoom, NetConnection, type RoomDef, type RoomInfo, type RoomParams } from './room.ts';
 export { createRoomHub, type RoomHub, type RoomHubOptions } from './hub.ts';
 export { createRoomClient, type RoomClient, type RoomClientOptions, type RoomSession } from './room-client.ts';

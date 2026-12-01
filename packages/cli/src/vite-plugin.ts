@@ -35,6 +35,8 @@ export function entryCode(config: VibeConfig, root: string, mode: 'dev' | 'build
   const net = config.net ? `import { connectWebSocket, createRoomClient, netDebugLines } from '@vibe-engine/net';
 const NET = { url: ${JSON.stringify(config.net.url ?? (mode === 'build' ? '/ws' : null))}, port: ${config.net.port ?? DEFAULT_NET_PORT}, version: ${JSON.stringify(projectVersion(root))} };
 let netClient;
+// transport 'webrtc': input e snapshots também por um canal WebRTC sem garantia (cai para o WebSocket se não abrir).
+const WS = { timeoutMs: 1000, ...(config.net?.transport === 'webrtc' && globalThis.RTCPeerConnection ? { rtc: { RTCPeerConnection: globalThis.RTCPeerConnection, iceServers: (config.net.rtc?.iceServers ?? []).map((urls) => ({ urls })) } } : {}) };
 // Multiplayer: o browser é cliente (predição + reconciliação); o servidor é o \`vibe serve\` (o vibe dev sobe junto).
 async function connect(world) {
   // Build: o mesmo servidor serve a página e o WebSocket (/ws), atrás de HTTPS → wss. Dev: o vibe serve na porta do config.
@@ -47,7 +49,7 @@ async function connect(world) {
       // Reconexão automática com o token; a sessão (sala + token) fica na aba: um F5 volta para a mesma sala.
       const key = \`vibe:\${config.name ?? 'game'}:session\`;
       const session = { load: () => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } }, save: (s) => s ? sessionStorage.setItem(key, JSON.stringify(s)) : sessionStorage.removeItem(key) };
-      netClient = createRoomClient(world, await connectWebSocket(url, { timeoutMs: 1000 }), { ...netSettings(config).client, version: NET.version, session, lobbyScene: config.startScene, reconnect: () => connectWebSocket(url, { timeoutMs: 1000 })${hasRooms ? '' : ", autoJoin: { type: 'default' }"} });
+      netClient = createRoomClient(world, await connectWebSocket(url, WS), { ...netSettings(config).client, version: NET.version, session, lobbyScene: config.startScene, reconnect: () => connectWebSocket(url, WS)${hasRooms ? '' : ", autoJoin: { type: 'default' }"} });
       return () => { netClient.tick(); if (netClient.net?.rejected) throw new Error(netClient.net.rejected.message); };
     } catch (err) { last = err; await new Promise((r) => setTimeout(r, 200)); }
   }

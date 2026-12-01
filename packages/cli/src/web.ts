@@ -1,8 +1,9 @@
 /** `vibe dev` (preview no browser) e `vibe build` (site estático), os dois pelo Vite com o plugin da engine. */
-import { readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { CliError, defineCommand } from './registry.ts';
 import { PROJECT_ERRORS, loadProject } from './project.ts';
 import { DEFAULT_NET_PORT, SERVER_ENTRY, hasOwnHtml, vibePlugin } from './vite-plugin.ts';
@@ -62,9 +63,9 @@ export const build = defineCommand<{ outDir: string; files: BuiltFile[]; bytes: 
         await viteBuild({
           root: io.cwd, configFile: false, logLevel: 'warn', plugins: [vibePlugin(io.cwd, project.config, { mode: 'build' })],
           ssr: { noExternal: true, target: 'node' },
-          build: { ssr: SERVER_ENTRY, outDir: join(outDir, 'server'), emptyOutDir: true, target: 'node24', minify: false, rollupOptions: { external: ['bufferutil', 'utf-8-validate'], output: { entryFileNames: 'server.mjs', format: 'es' } } },
+          build: { ssr: SERVER_ENTRY, outDir: join(outDir, 'server'), emptyOutDir: true, target: 'node24', minify: false, rollupOptions: { external: ['bufferutil', 'utf-8-validate', /^node-datachannel(\/.*)?$/], output: { entryFileNames: 'server.mjs', format: 'es' } } },
         });
-        writeFileSync(join(outDir, 'Dockerfile'), DOCKERFILE);
+        writeFileSync(join(outDir, 'Dockerfile'), dockerfile(project.config.net?.transport === 'webrtc' ? { datachannel: datachannelVersion(io.cwd), ports: project.config.net.rtc?.ports } : null));
         writeFileSync(join(outDir, 'DEPLOY.md'), deployGuide(project.config.name ?? 'game', project.config.net?.port ?? DEFAULT_NET_PORT));
       }
     } catch (err) {
@@ -131,16 +132,36 @@ export function gameServer(root: string, port: number, opts: { log?: (line: stri
   };
 }
 
-const DOCKERFILE = `# Gerado pelo vibe build. Uma imagem: o servidor do jogo serve a página e o WebSocket na mesma porta.
+/** Dockerfile do build. Com WebRTC: instala o node-datachannel (nativo, não entra no bundle) e expõe as portas UDP. */
+export function dockerfile(rtc: { datachannel: string; ports?: [number, number] | undefined } | null): string {
+  const udp = rtc?.ports ? (rtc.ports[0] === rtc.ports[1] ? `${rtc.ports[0]}/udp` : `${rtc.ports[0]}-${rtc.ports[1]}/udp`) : '';
+  return `# Gerado pelo vibe build. Uma imagem: o servidor do jogo serve a página e o WebSocket na mesma porta.
 FROM node:24-slim
 WORKDIR /app
-COPY client ./client
+${rtc ? `# WebRTC (net.transport 'webrtc'): biblioteca nativa, instalada aqui (binário pronto, sem compilar).
+RUN npm install --omit=dev --no-save node-datachannel@${rtc.datachannel}
+` : ''}COPY client ./client
 COPY server ./server
 ENV PORT=8080 HOST=0.0.0.0 NODE_ENV=production
-EXPOSE 8080
+EXPOSE 8080${udp ? ` ${udp}` : ''}
 USER node
 CMD ["node", "server/server.mjs"]
 `;
+}
+
+/** Versão do node-datachannel instalada no projeto (a mesma vai para a imagem). */
+export function datachannelVersion(root: string): string {
+  try {
+    // O package.json não está nos `exports`: sobe da entrada do pacote até achá-lo.
+    for (let dir = dirname(createRequire(join(root, 'package.json')).resolve('node-datachannel')); dir !== dirname(dir); dir = dirname(dir)) {
+      const pkg = join(dir, 'package.json');
+      if (existsSync(pkg)) { const p = JSON.parse(readFileSync(pkg, 'utf8')); if (p.name === 'node-datachannel') return p.version as string; }
+    }
+  } catch { /* não instalado */ }
+  {
+    throw new CliError('build-failed', "net.transport is 'webrtc' but node-datachannel is not installed in the project", { hint: 'pnpm add node-datachannel' });
+  }
+}
 
 function deployGuide(name: string, devPort: number): string {
   return `# Deploy de ${name}

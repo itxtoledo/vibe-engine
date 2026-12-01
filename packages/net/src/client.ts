@@ -122,7 +122,6 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   let lastSnapTick = -1;
   let minSnapGap = Infinity;
   let writesSeen = world.externalWrites; // estado mudado fora de tick desde a última sincronização: não dá para pular
-  const redundancy = link.datagrams ? opts.inputRedundancy ?? NET_DEFAULTS.inputRedundancy : 0;
   const sent: InputFrame[] = [];
   let eventsThrough = -1; // eventos de ticks antes deste já foram entregues (snapshots podem repetir ou chegar fora de ordem)
   const step = () => {
@@ -143,10 +142,12 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     const view = renderAt >= 0 && delay ? { view: Math.round(renderAt * 100) / 100 } : {};
     const frame: InputFrame = { tick, values, ...view, ...(hits?.length ? { hits } : {}), ...(keyed ? { keyed } : {}) };
     // Canal sem garantia: o input vai sem segurar nada e repete os últimos ticks (um pacote perdido não perde o tiro).
+    const redundancy = link.datagrams ? opts.inputRedundancy ?? NET_DEFAULTS.inputRedundancy : 0; // o canal sem garantia pode abrir depois (WebRTC)
     const prev = redundancy ? sent.slice(-redundancy) : [];
     link.send({ t: 'input', ...frame, snap: snapAck, ...(prev.length ? { prev } : {}) }, { reliable: false });
     // Na repetição vai só o que o servidor precisa: o tick, os valores e, se houve tiro, o que o jogador viu.
-    if (redundancy) { sent.push(hits?.length || keyed ? frame : { tick, values }); if (sent.length > redundancy) sent.shift(); }
+    sent.push(hits?.length || keyed ? frame : { tick, values });
+    if (sent.length > 8) sent.shift();
   };
 
   // Interpolação das entidades dos outros jogadores: a posição desenhada é a do servidor no tick

@@ -1,7 +1,12 @@
 /** `Link` sobre WebSocket nativo (browser e Node 24 têm o mesmo `WebSocket` global). */
 import type { Link } from './protocol.ts';
+import { upgradeLink, type RtcOptions } from './rtc.ts';
 
-export function connectWebSocket(url: string, opts: { timeoutMs?: number } = {}): Promise<Link> {
+/**
+ * `rtc`: além do WebSocket, abre um canal WebRTC sem garantia para input e snapshots (o servidor precisa de
+ * `rtc` também). `true` usa o `RTCPeerConnection` do browser; sem ele (ou se a negociação falhar), fica só o WebSocket.
+ */
+export function connectWebSocket(url: string, opts: { timeoutMs?: number; rtc?: boolean | RtcOptions } = {}): Promise<Link> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
     const inbox: unknown[] = [];
@@ -12,12 +17,15 @@ export function connectWebSocket(url: string, opts: { timeoutMs?: number } = {})
     ws.addEventListener('error', () => { if (ws.readyState !== WebSocket.OPEN) { clearTimeout(timer); reject(new Error(`net: could not connect to ${url}`)); } });
     ws.addEventListener('open', () => {
       clearTimeout(timer);
-      resolve({
+      const link: Link = {
         send: (m) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); },
         receive: () => inbox.splice(0),
         close: () => { closed = true; ws.close(); },
         get closed() { return closed; },
-      });
+      };
+      const RTC = (globalThis as { RTCPeerConnection?: RtcOptions['RTCPeerConnection'] }).RTCPeerConnection;
+      const rtc = opts.rtc === true ? (RTC ? { RTCPeerConnection: RTC } : null) : opts.rtc || null;
+      resolve(rtc ? upgradeLink(link, rtc) : link);
     });
   });
 }

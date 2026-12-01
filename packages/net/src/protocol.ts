@@ -63,5 +63,5 @@ export interface Link {
 /** O mesmo link, mas devolvendo primeiro mensagens que já foram lidas (troca de dono no meio do caminho: lobby → sala). */
 export function prefixed(link: Link, first: unknown[]): Link {
   const queue = [...first];
-  return { send: (m, o) => link.send(m, o), receive: () => [...queue.splice(0), ...link.receive()], close: () => link.close(), get closed() { return link.closed; }, ...(link.datagrams ? { datagrams: true } : {}) };
+  return { send: (m, o) => link.send(m, o), receive: () => [...queue.splice(0), ...link.receive()], close: () => link.close(), get closed() { return link.closed; }, get datagrams() { return link.datagrams === true; } };
 }

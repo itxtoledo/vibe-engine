@@ -291,7 +291,13 @@ Com `hold`, a previsão dos outros quase nunca bate com o servidor, então quase
 
 Com datagramas, 5% de perda fica igual a rede sem perda. O preço é o upload (~3×), por causa da redundância do input.
 
-**Falta:** o transporte de verdade, um `Link` WebTransport (HTTP/3) ou WebRTC no browser e no servidor Node. Precisa de uma biblioteca de servidor (dependência externa), de domínio com HTTPS e de porta UDP aberta.
+**Parte 21 (WebRTC, ADR-0011):** `net.transport: 'webrtc'` abre, além do WebSocket, um DataChannel não ordenado e sem retransmissão.
+- **Negociação:** pelo próprio WebSocket (`upgradeLink` no cliente, `acceptRtc` no servidor).
+- **Servidor:** usa `node-datachannel`, peer dependency opcional.
+- **Opções em `net.rtc`:** `ports`, `udpMux`, `announcedIp` (ou `VIBE_RTC_IP`) e `iceServers`.
+- **Sem UDP:** se o canal não abre, tudo segue pelo WebSocket.
+- **Build:** o `vibe build` instala a biblioteca na imagem e expõe a porta UDP.
+- **Teste:** um teste usa WebRTC real em localhost; o input vai por datagrama e o jogo converge.
 
 ## Código ilustrativo
 

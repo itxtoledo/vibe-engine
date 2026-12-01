@@ -42,6 +42,10 @@ test('net config: every field validated with the field name; netSettings turns i
   bad({ port: 'x' }, /net\.port/);
   bad({ prediction: { remote: 'guess' } }, /net\.prediction/);
   bad({ lagCompensation: { mode: 'trust' } }, /net\.lagCompensation/);
+  bad({ transport: 'udp' }, /net\.transport/);
+  bad({ rtc: { ports: [5000, 4000] } }, /net\.rtc/);
+  assert.equal(netSettings({ net: { rtc: { udpMux: true } } }).server.rtc, undefined, 'rtc only with transport webrtc');
+  assert.deepEqual(netSettings({ net: { transport: 'webrtc', rtc: { ports: [40000, 40000], udpMux: true, iceServers: ['stun:stun.example:3478'] } } }).server.rtc, { ports: [40000, 40000], udpMux: true, iceServers: [{ urls: 'stun:stun.example:3478' }] });
   assert.deepEqual(netSettings({ net: { lagCompensation: { mode: 'rewind', maxRewindMs: 250 } } }).server.lagCompensation, { mode: 'rewind', maxTicks: 15 });
 
   assert.deepEqual(netSettings({ net: {} }), { client: {}, server: {} }, 'nothing set: engine defaults everywhere');
