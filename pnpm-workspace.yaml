@@ -2,5 +2,6 @@ packages:
   - packages/*
   - spikes/*
   - templates/*
+  - examples/projects/tictactoe-p2p
 minimumReleaseAgeExclude:
   - atyha@0.2.0
