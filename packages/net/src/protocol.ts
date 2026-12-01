@@ -17,7 +17,8 @@ export type ClientMessage =
   /** Input amostrado de um tick do cliente (o cliente roda à frente do servidor). */
   /** `snap`: último snapshot que o cliente tem inteiro (base para a diferença; -1 = mande o estado completo). */
   /** `hits`: o que o jogador viu acertar neste tick (uma lista por consulta com `by`, em ordem) — lag compensation. */
-  | { t: 'input'; tick: number; values: Record<string, InputValue>; snap?: number; hits?: HitClaim[][] }
+  /** `view`: tick do servidor em que os outros jogadores estavam desenhados (interpolação): a lag compensation aceita acertos desde ali. */
+  | { t: 'input'; tick: number; values: Record<string, InputValue>; snap?: number; hits?: HitClaim[][]; view?: number }
   /** Medida de ping: o servidor devolve o mesmo `id` na hora. */
   | { t: 'ping'; id: number };
 

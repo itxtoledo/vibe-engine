@@ -219,3 +219,28 @@ test('player names: no name typed means the fighter is called by its color', asy
   assert.equal(fighter(w, 'p2').name, 'blue');
   assert.equal(w.entity('fighter-p2').read(Label2D).text, 'blue');
 });
+
+test('interpolation: the other player slides smoothly on my screen (no correction jumps) even zigzagging over a jittery link', async () => {
+  const clock = createClock();
+  const sw = await openScene(root, { scene: 'arena' });
+  const server = createNetServer(sw);
+  const cs: Array<{ world: World; client: NetClient }> = [];
+  for (const seed of [1, 2]) {
+    const net = createLoopback(clock, { latencyMs: 50, jitterMs: 20, seed });
+    server.connect(net.server);
+    const world = await openScene(root, { scene: 'arena' });
+    cs.push({ world, client: createNetClient(world, net.client) });
+  }
+  const tick = () => { clock.advance(1000 / 60); server.tick(); for (const c of cs) c.client.tick(); };
+  for (let i = 0; i < 150; i++) tick();
+  const [me, other] = cs as [typeof cs[0], typeof cs[0]];
+  const shown: number[] = [];
+  for (let i = 0; i < 400; i++) {
+    if (i % 23 === 0) other.client.input.set('move', Math.floor(i / 23) % 2 ? -1 : 1);
+    tick();
+    shown.push(me.world.entity('fighter-p2').read(Transform2D).x + (me.world.visualOffsets.get('fighter-p2')?.x ?? 0));
+  }
+  const worst = Math.max(...shown.slice(1).map((v, i) => Math.abs(v - shown[i]!)));
+  assert.ok(worst < 2.6, `biggest on-screen step of the other fighter ${worst.toFixed(2)} px/tick (walk speed ≈ 2.2; extrapolation gave ~6.5)`);
+  assert.equal(me.client.stats.corrections, 0, 'remote fighters are drawn from server positions, never corrected');
+});

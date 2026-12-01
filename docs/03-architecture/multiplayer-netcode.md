@@ -162,6 +162,21 @@ Pacote `@vibe-engine/net` (shared: sem DOM, sem Node), perfil `realtime-authorit
 - **Testes:** limpeza e validação (texto longo, controle, tipo errado, campo desconhecido, grande demais, faltando → default), entrega por loopback, mantido na reconexão, padrão do `createRoomClient`, pedido recusado sem criar sala.
 - **Template `shooter-2d-pvp`:** campo de nome no lobby (preenchido pelo save `player`, salvo a cada mudança; Enter entra rápido), mandado como perfil; `Fighter.name` (sem nome: a cor), `Label2D` acima de cada lutador, placar e faixa de vitória com nomes. Teste com dois clientes conferindo nomes no servidor, nos dois clientes e nos dois placares.
 
+**Parte 12 (interpolação dos outros jogadores):** no teste online, o inimigo ainda parecia "lagado". O painel mostrou rede boa (ping 90 ms, fila 1) e 673 correções: eram os outros jogadores, previstos à frente com o último input e corrigidos a cada mudança de direção. É o padrão dos shooters (Source, Overwatch, Valorant):
+- **Você:** previsto, com resposta na hora, e reconciliado. Não mudou.
+- **Os outros:** desenhados ~100 ms no passado, deslizando entre posições reais do servidor.
+  - O jogo marca de quem é cada entidade com `NetOwner({ player })` (`@vibe-engine/net`).
+  - No cliente de outro jogador, essas entidades são desenhadas no `renderTick` (snapshot mais novo − `interpolationTicks`, padrão 6), interpoladas entre os dois snapshots em volta.
+  - A interpolação entra como `visualOffsets`: a simulação continua prevista por baixo (colisões e tiros iguais aos do servidor), e o renderer, os rótulos e a mira (`by`) usam o que a tela mostra.
+  - Teletransporte (respawn) pula, não desliza.
+  - Sem `NetOwner`, a entidade segue a simulação prevista.
+- **Lag compensation:** o input leva `view` (o `renderTick`) junto dos acertos, e o servidor aceita a posição vista desde esse tick.
+- **Medido** na rede emulada (100 ms + jitter de 20 ms, o outro em zigue-zague):
+  - antes: passo do inimigo na tela p95 5,1 px / máx. 6,6 px por tick, 65 correções;
+  - agora: p95 2,2 / máx. 2,2 (a velocidade de andar), 0 correções.
+- **Preço:** você vê os outros ~100 ms no passado. A lag compensation cobre os tiros instantâneos. Bala simulada no servidor que acerta você chega na tela um pouco depois do dano.
+- **`NetClientOptions.interpolationTicks`:** `0` desliga.
+
 ## Código ilustrativo
 
 ```ts

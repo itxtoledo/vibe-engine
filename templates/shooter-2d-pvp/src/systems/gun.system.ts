@@ -1,5 +1,6 @@
 import { defineSystem, type EntityRef } from '@vibe-engine/core';
 import { Collider2D, Grounded, RigidBody2D, Sprite, Transform2D, overlap, raycast } from '@vibe-engine/2d';
+import { NetOwner } from '@vibe-engine/net';
 import { Fighter } from '../components/fighter.component.ts';
 import { Arena, Bullet, Gun, Tracer } from '../components/gun.component.ts';
 import { KnifeSwung, RifleFired, ShotFired, WeaponSwapped } from '../events/combat.events.ts';
@@ -81,6 +82,7 @@ export const GunControl = defineSystem('gun.control', {
           Transform2D({ x: muzzle.x, y: muzzle.y, rotation: t.rotation }),
           Sprite({ width: length, height: 1, color: '#fff6c8', anchor: { x: 0, y: 0.5 }, layer: 5 }),
           Tracer(),
+          NetOwner({ player: gun.owner }),
         ]);
         emit(RifleFired, { gun: g.id, from: muzzle, to, hit: hit?.entity ?? '' });
         continue;
@@ -97,6 +99,7 @@ export const GunControl = defineSystem('gun.control', {
         RigidBody2D({ type: 'kinematic', velocity: { x: dir.x * gun.bulletSpeed, y: dir.y * gun.bulletSpeed } }),
         Collider2D.circle({ radius: 2, trigger: true }),
         Bullet({ owner: gun.owner }),
+        NetOwner({ player: gun.owner }), // a bala dos outros sai do cano que você vê (no passado)
       ]);
       emit(ShotFired, { gun: g.id, bullet: id, dir: { x: dir.x, y: dir.y } });
     }

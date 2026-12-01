@@ -1,6 +1,6 @@
 {
   "name": "@vibe-engine/web",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "vibe-engine browser runtime: game loop, input, UI overlay, audio",
   "license": "MIT OR Apache-2.0",
   "repository": {

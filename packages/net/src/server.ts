@@ -58,7 +58,7 @@ interface Connection {
   link: Link;
   player: string | null;
   profile: Record<string, unknown>;
-  queue: Array<{ tick: number; values: Record<string, InputValue>; snap: number; hits?: HitClaim[][] }>;
+  queue: Array<{ tick: number; values: Record<string, InputValue>; snap: number; view?: number; hits?: HitClaim[][] }>;
   /** Acertos que o jogador viu nos inputs aplicados neste tick (consumidos em ordem pelas consultas com `by`). */
   claims: HitClaim[][];
   /** Janela do que ele via: do snapshot que tinha até o tick do input. */
@@ -169,7 +169,7 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
       } else if (m.t === 'ping' && typeof m.id === 'number') {
         send(c, { t: 'pong', id: m.id, late: c.late });
       } else if (m.t === 'input' && c.player && Number.isInteger(m.tick)) {
-        c.queue.push({ tick: m.tick, values: m.values, snap: typeof m.snap === 'number' ? m.snap : -1, ...(validHits(m.hits) ? { hits: m.hits } : {}) });
+        c.queue.push({ tick: m.tick, values: m.values, snap: typeof m.snap === 'number' ? m.snap : -1, ...(Number.isInteger(m.view) ? { view: m.view } : {}), ...(validHits(m.hits) ? { hits: m.hits } : {}) });
         if (typeof m.snap === 'number') c.snap = m.snap;
         c.latest = Math.max(c.latest, m.tick);
       }
@@ -191,7 +191,8 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
     }
     c.ack = Math.max(c.ack, due.at(-1)!.tick);
     c.claims = due.flatMap((q) => q.hits ?? []);
-    const snaps = due.map((q) => q.snap).filter((x) => x >= 0);
+    // O que o jogador via: o snapshot mais novo que tinha, ou o tick em que desenhava os outros (interpolação, no passado).
+    const snaps = due.map((q) => (q.view !== undefined && q.view >= 0 ? Math.min(q.view, q.snap >= 0 ? q.snap : q.view) : q.snap)).filter((x) => x >= 0);
     c.view = { from: snaps.length ? Math.min(...snaps) : due.at(-1)!.tick, to: due.at(-1)!.tick };
   }
 

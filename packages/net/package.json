@@ -1,6 +1,6 @@
 {
   "name": "@vibe-engine/net",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "vibe-engine multiplayer: authoritative server, prediction and reconciliation, rooms and lobby",
   "license": "MIT OR Apache-2.0",
   "repository": {

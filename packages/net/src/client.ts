@@ -21,6 +21,11 @@ export interface NetClientOptions {
   smoothMax?: { px?: number; m?: number };
   /** Ticks de input que o cliente tenta manter na fila do servidor. Padrão 2. */
   targetBuffer?: number;
+  /**
+   * Ticks no passado em que as entidades dos outros jogadores (`NetOwner`) são desenhadas, deslizando
+   * entre snapshots reais. Padrão 6 (100 ms a 60 Hz, dois intervalos de snapshot). 0 desliga.
+   */
+  interpolationTicks?: number;
   /** Relógio em ms para o ping e os intervalos entre snapshots (padrão `performance.now`; testes passam o relógio virtual). */
   now?: () => number;
 }
@@ -94,12 +99,63 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     const values = world.input.sampled(player!);
     history.set(tick, values);
     const hits = claims.get(tick);
-    link.send({ t: 'input', tick, values, snap: snapAck, ...(hits?.length ? { hits } : {}) });
+    link.send({ t: 'input', tick, values, snap: snapAck, ...(hits?.length ? { hits, ...(renderTick >= 0 && delay ? { view: Math.floor(renderTick) } : {}) } : {}) });
+  };
+
+  // Interpolação das entidades dos outros jogadores: a posição desenhada é a do servidor no tick
+  // `renderTick` (entre dois snapshots), aplicada como deslocamento visual sobre a simulação prevista.
+  // Assim a mira (raycast/overlap com `by`) e os rótulos usam o que a tela mostra, sem tocar no estado.
+  const delay = opts.interpolationTicks ?? 6;
+  let renderTick = -1;
+  const statePositions = new Map<number, Map<string, { x: number; y: number; z: number; owner: string }>>();
+  const posOf = (tick: number) => {
+    let m = statePositions.get(tick);
+    if (m) return m;
+    m = new Map();
+    for (const [id, e] of states.get(tick)?.entities ?? []) {
+      const owner = (e.components.NetOwner as { player?: string } | undefined)?.player;
+      if (!owner) continue;
+      const t2 = e.components.Transform2D as { x: number; y: number } | undefined;
+      const t3 = (e.components.Transform3D as { position: { x: number; y: number; z: number } } | undefined)?.position;
+      if (t2) m.set(id, { x: t2.x, y: t2.y, z: 0, owner });
+      else if (t3) m.set(id, { ...t3, owner });
+    }
+    statePositions.set(tick, m);
+    return m;
+  };
+  const interpolated = new Set<string>();
+  const interpolate = () => {
+    interpolated.clear();
+    if (!delay || !player) return;
+    const ticks = [...states.keys()].sort((a, b) => a - b);
+    const newest = ticks.at(-1);
+    if (newest === undefined) return;
+    const target = newest - delay;
+    // O relógio de desenho anda 1 tick por tick; se escorregar muito (pico, aba dormindo), volta ao alvo.
+    renderTick = renderTick < 0 || Math.abs(renderTick + 1 - target) > delay ? target : Math.min(renderTick + 1, newest);
+    let a = ticks[0]!, b: number | undefined;
+    for (const t of ticks) { if (t <= renderTick) a = t; else { b = t; break; } }
+    if (a > renderTick) return;
+    const pa = posOf(a), pb = b !== undefined ? posOf(b) : null;
+    const k = b !== undefined ? (renderTick - a) / (b - a) : 0;
+    const now = positions(world);
+    for (const [id, p] of pa) {
+      if (p.owner === player) continue;
+      const cur = now.get(id);
+      if (!cur) continue;
+      const q = pb?.get(id);
+      // Teletransporte (respawn) entre os dois snapshots: não desliza pelo mapa, pula para o novo.
+      const far = q ? Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) > (cur.m ? 2 : 48) : false;
+      const at = !q ? p : far ? (k < 0.5 ? p : q) : { x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k, z: p.z + (q.z - p.z) * k };
+      world.visualOffsets.set(id, { x: at.x - cur.x, y: at.y - cur.y, z: at.z - cur.z });
+      interpolated.add(id);
+    }
   };
 
   // Posições antes e depois da reconciliação: a diferença vira deslocamento visual que some em ~0,1 s.
   const smooth = (before: ReturnType<typeof positions>) => {
     for (const [id, now] of positions(world)) {
+      if (interpolated.has(id)) continue; // desenhada pela interpolação, não pela correção
       const was = before.get(id);
       if (!was) continue;
       const d = { x: was.x - now.x, y: was.y - now.y, z: was.z - now.z };
@@ -161,7 +217,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
           if (!state) continue;
           states.set(m.tick, state);
           snapAck = Math.max(snapAck, m.tick);
-          for (const t of states.keys()) if (t < m.tick - 180) states.delete(t);
+          for (const t of states.keys()) if (t < m.tick - 180) { states.delete(t); statePositions.delete(t); }
           if (!latest || m.tick > latest.tick) { latest = { tick: m.tick, ack: m.ack, buffer: m.buffer, state }; stats.snapshots++; }
         }
       }
@@ -210,7 +266,8 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
       }
       for (let i = 0; i < steps; i++) stepOnce();
       // Correção visual some em ~0,3 s (×0,88 por tick a 60 Hz; 0,82 deixava o inimigo dando trancos ao virar), com ou sem tela: a mira (raycast com `by`) usa a posição da tela.
-      for (const [id, o] of world.visualOffsets) { o.x *= SMOOTH; o.y *= SMOOTH; o.z *= SMOOTH; if (Math.abs(o.x) + Math.abs(o.y) + Math.abs(o.z) < 0.01) world.visualOffsets.delete(id); }
+      for (const [id, o] of world.visualOffsets) { if (interpolated.has(id)) continue; o.x *= SMOOTH; o.y *= SMOOTH; o.z *= SMOOTH; if (Math.abs(o.x) + Math.abs(o.y) + Math.abs(o.z) < 0.01) world.visualOffsets.delete(id); }
+      interpolate();
     },
     input: {
       set: (action, value) => { if (player) world.input.set(action, value, player); else pending.push([action, value]); },

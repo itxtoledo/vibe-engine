@@ -13,3 +13,4 @@ export { defineRoom, MAX_PROFILE_BYTES, NetListRooms, NetJoinRoom, NetRoomsListe
 export { createRoomHub, type RoomHub, type RoomHubOptions } from './hub.ts';
 export { createRoomClient, type RoomClient, type RoomClientOptions, type RoomSession } from './room-client.ts';
 export { netDebugLines } from './debug.ts';
+export { NetOwner } from './components.ts';

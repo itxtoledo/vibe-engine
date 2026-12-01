@@ -1,6 +1,6 @@
 import { defineListener } from '@vibe-engine/core';
 import { Collider2D, Label2D, RigidBody2D, Sprite, Transform2D } from '@vibe-engine/2d';
-import { NetPlayerJoined, NetPlayerLeft } from '@vibe-engine/net';
+import { NetOwner, NetPlayerJoined, NetPlayerLeft } from '@vibe-engine/net';
 import { COLORS, Fighter } from '../components/fighter.component.ts';
 import { Arena, Gun } from '../components/gun.component.ts';
 import { spawnPoints } from '../level/build.ts';
@@ -22,8 +22,9 @@ export const Players = defineListener('arena.players', (on) => {
       Collider2D.box({ width: 14, height: 18, offset: { x: 0, y: 3 }, friction: 0 }),
       Fighter({ owner: player, color, name, spawn: at, invulnerable: 90 }),
       Label2D({ text: name, offset: { x: 0, y: -13 }, size: 16, background: '#f4f4f2b3', owner: player }), // o próprio sai com as cores trocadas
+      NetOwner({ player }), // nos outros clientes, desenhado interpolado (desliza) em vez de previsto
     ]);
-    world.spawn(`gun-${player}`, [Transform2D(at), Sprite({ asset: 'sprites/pistol', layer: 4, anchor: { x: 0.25, y: 0.5 } }), Gun({ owner: player })]);
+    world.spawn(`gun-${player}`, [Transform2D(at), Sprite({ asset: 'sprites/pistol', layer: 4, anchor: { x: 0.25, y: 0.5 } }), Gun({ owner: player }), NetOwner({ player })]);
   });
   on(NetPlayerLeft, ({ player }, { world }) => {
     if (world.exists(`fighter-${player}`)) world.despawn(`fighter-${player}`);
