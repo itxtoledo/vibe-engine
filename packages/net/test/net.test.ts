@@ -191,3 +191,21 @@ test('effects: a remote player\'s shot reaches the other client\'s sound/particl
   assert.deepEqual(heard.a, expected, 'shooter: predicted shots once each');
   assert.deepEqual(heard.b, expected, 'the other player hears every remote shot once (they only exist in past frames after a snapshot)');
 });
+
+test('loopback loss: reliable resends the lost message late and holds the ones behind it (TCP); unreliable drops it (UDP)', async () => {
+  const run = (mode: 'reliable' | 'unreliable') => {
+    const clock = createClock();
+    const net = createLoopback(clock, { latencyMs: 50, lossPercent: 30, mode, seed: 3 });
+    for (let i = 0; i < 20; i++) net.client.send(i);
+    const arrivals: Array<{ at: number; v: number }> = [];
+    for (let t = 0; t <= 2000; t += 10) { clock.advance(10); for (const v of net.server.receive()) arrivals.push({ at: clock.now, v: v as number }); }
+    return { arrivals, lost: net.stats.lost };
+  };
+  const tcp = run('reliable');
+  assert.ok(tcp.lost > 0);
+  assert.deepEqual(tcp.arrivals.map((a) => a.v), [...Array(20).keys()], 'everything arrives, in order');
+  assert.ok(tcp.arrivals.at(-1)!.at >= 50 + 100 + 200, 'a lost message comes after a resend (~RTT + 200 ms) and holds the rest');
+  const udp = run('unreliable');
+  assert.equal(udp.arrivals.length, 20 - udp.lost, 'lost messages never arrive');
+  assert.ok(udp.arrivals.every((a) => a.at <= 70), 'the rest arrive on time');
+});

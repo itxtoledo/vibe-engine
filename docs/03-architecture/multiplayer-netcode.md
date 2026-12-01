@@ -205,6 +205,24 @@ Pacote `@vibe-engine/net` (shared: sem DOM, sem Node), perfil `realtime-authorit
   - Sem ela, foram 14 acertos, só 2 longe e nenhum invisível.
   - O teste `getting shot` cobre isso.
 
+**Parte 15 (bancada de rede, `vibe net bench`):** primeiro passo do plano "net v2". A bancada mede antes de mudar qualquer padrão.
+- **Perda de pacote no `createLoopback`:** `lossPercent` com dois modos.
+  - `mode: 'reliable'` imita o WebSocket/TCP: a mensagem perdida chega depois de ~RTT + 200 ms e segura as de trás.
+  - `mode: 'unreliable'` imita UDP: ela some.
+- **`vibe net bench`:** sobe 1 servidor e N clientes do próprio projeto numa rede emulada, com relógio virtual e input aleatório com seed nas ações do `defineInput`. Mesma seed dá a mesma partida.
+  - **`remote`:** como as entidades dos outros aparecem na tela. Passo por tick e **tranco** (variação do passo, onde correção e engasgo aparecem), além de teletransportes.
+  - **`own`:** o mesmo para as suas entidades.
+  - **Demais medidas:** correções, quanto no passado os outros são desenhados, ticks re-simulados por snapshot, CPU por tick (cliente e servidor), banda por jogador e perdas.
+  - **Saída:** o resultado fica em `.vibe/runs/<runId>/bench.json`.
+- **Linha de base (template `shooter-2d-pvp`, 2 clientes, 20 s, snapshot a cada 3 ticks):**
+
+| rede | outros: maior passo / maior tranco | seus: maior tranco | correções | desenhados no passado (média / máximo) | re-sim por snapshot | banda (desce / sobe) |
+|---|---|---|---|---|---|---|
+| 50±10 ms, sem perda | 16 / 10,4 px | 14,7 px | 77 | 100 / 100 ms | 9,9 ticks | 29 / 8,8 KB/s |
+| 57±20 ms, 2% de perda (TCP) | 18 / 12,3 px | 28,3 px | 114 | **387 / 417 ms** | 12,2 ticks | 30 / 8,8 KB/s |
+
+Com perda no TCP, os outros passam a ser desenhados ~4× mais no passado. A interpolação adaptativa cobre os buracos da retransmissão. É o "atrasado e mole" do playtest; as próximas fases atacam isso.
+
 ## Código ilustrativo
 
 ```ts

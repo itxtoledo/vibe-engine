@@ -27,7 +27,7 @@ type Entities = Record<string, Record<string, unknown>>;
 export interface RunMeta {
   schema: 'vibe.run/1';
   runId: string;
-  kind: 'run' | 'session' | 'test' | 'screenshot';
+  kind: 'run' | 'session' | 'test' | 'screenshot' | 'net-bench';
   createdAt: string;
   engineVersion: string;
   git: { commit: string; dirty: boolean } | null;
