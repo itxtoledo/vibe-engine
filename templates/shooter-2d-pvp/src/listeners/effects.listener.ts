@@ -1,7 +1,6 @@
 import { defineListener, type World } from '@vibe-engine/core';
-import { CameraShake, ParticleBurst, TilesDestroyed, Transform2D } from '@vibe-engine/2d';
-import { TILE } from '../level/build.ts';
-import { BulletImpact, FighterHit, FighterJumped, FighterKilled, FighterLanded, FighterRespawned, KnifeSwung, RifleFired, RocketExploded, RocketFired, ShotFired, WeaponSwapped } from '../events/combat.events.ts';
+import { CameraShake, ParticleBurst, Transform2D } from '@vibe-engine/2d';
+import { BulletImpact, FighterHit, FighterJumped, FighterKilled, FighterLanded, FighterRespawned, KnifeSwung, RifleFired, ShotFired, WeaponSwapped } from '../events/combat.events.ts';
 
 const pos = (world: World, id: string) => (world.exists(id) ? world.entity(id).read(Transform2D) : null);
 /** Tremor só para quem está envolvido: o seu tiro, você levando ou dando dano. */
@@ -48,24 +47,5 @@ export const Effects = defineListener('arena.effects', (on) => {
     if (mine(world, e.fighter, e.by)) emit(CameraShake, { amount: 3.5, seconds: 0.3 });
   });
   on(FighterRespawned, (e, { world, emit }) => { const p = pos(world, e.fighter); if (p) emit(ParticleBurst, { x: p.x, y: p.y, preset: 'smoke' }); });
-  on(RocketFired, (e, { world, audio, emit }) => {
-    audio.play('audio/shoot', { volume: 0.6, pitch: 0.45, at: e.gun });
-    const g = pos(world, e.gun);
-    if (g) emit(ParticleBurst, { x: g.x - e.dir.x * 8, y: g.y - e.dir.y * 8, preset: 'smoke' });
-    if (mine(world, e.gun)) emit(CameraShake, { amount: 1.5, seconds: 0.1 });
-  });
-  on(RocketExploded, (e, { world, audio, emit }) => {
-    audio.play('audio/enemy-defeat', { volume: 0.9, pitch: 0.6, at: { x: e.x, y: e.y } }); // shortcut: estrondo com o som de derrota grave até ter um som próprio
-    emit(ParticleBurst, { x: e.x, y: e.y, preset: 'explosion', config: { count: 30, speed: [60, 200] } });
-    emit(ParticleBurst, { x: e.x, y: e.y, preset: 'smoke', config: { count: 4 } });
-    const me = pos(world, `fighter-${world.localPlayer}`);
-    if (me && Math.hypot(me.x - e.x, me.y - e.y) < 160) emit(CameraShake, { amount: 3, seconds: 0.25 });
-  });
-  // Terra voando de cada tile que a explosão arrancou (cor do chão, para cima).
-  on(TilesDestroyed, (e, { world, emit }) => {
-    const map = pos(world, e.map);
-    if (!map) return;
-    for (const c of e.cells) emit(ParticleBurst, { x: map.x + (c.x + 0.5) * TILE, y: map.y + (c.y + 0.5) * TILE, preset: 'dust', config: { count: 3, color: ['#b0764a', '#6b4a32'], speed: [40, 110], gravity: 260 } });
-  });
   on(BulletImpact, (e, { emit }) => emit(ParticleBurst, { x: e.x, y: e.y, preset: 'sparks', config: { count: 6 } }));
 });

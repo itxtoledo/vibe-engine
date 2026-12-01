@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createWorld, loadProject, openScene } from '@vibe-engine/cli';
 import { UiButton, UiInput, UiText, memorySaveStore, type World } from '@vibe-engine/core';
-import { Label2D, Tilemap, Transform2D, RigidBody2D } from '@vibe-engine/2d';
+import { Label2D, Transform2D, RigidBody2D } from '@vibe-engine/2d';
 import { NetJoinRoom, NetJoined, NetPlayerJoined, createRoomClient, createRoomHub, createClock, createLoopback, createNetClient, createNetServer, type NetClient } from '@vibe-engine/net';
 import { Fighter } from '../src/components/fighter.component.ts';
 import { Arena, Gun, Tracer } from '../src/components/gun.component.ts';
@@ -169,43 +169,6 @@ test('bandwidth: after the first snapshot only changes travel (field-level delta
   assert.ok(m.server.stats.deltas > 0 && m.server.stats.full <= 10, `deltas ${m.server.stats.deltas}, full ${m.server.stats.full}`);
   assert.ok(sent < snaps * full * 0.3, `sent ${sent} bytes for ${snaps} snapshots; full state is ${full} bytes each (${((sent / (snaps * full)) * 100).toFixed(1)}%)`);
   function totalBytes() { return m.links.reduce((n, l) => n + l.stats.bytes, 0); }
-});
-
-test('bazooka: the server rocket blows a hole in the ground (bedrock stays), p2 falls in, every client sees the hole, a direct hit takes 3 hp', async () => {
-  const m = await match();
-  m.run(120); // escudo de nascimento acaba
-  const place = (p: string, x: number, y: number) => { const t = m.sw.entity(`fighter-${p}`).write(Transform2D); t.x = x; t.y = y; m.sw.entity(`fighter-${p}`).write(RigidBody2D).velocity = { x: 0, y: 0 }; };
-  place('p1', 200, 15 * 18 - 12); // no fundo de rocha, à esquerda do bloco das colunas 14–17
-  place('p2', 259, 13 * 18 - 12); // em cima do bloco, na coluna 14 (x 252–270)
-  m.run(30);
-  m.a.client.input.press('swap');
-  m.run(10);
-  m.a.client.input.press('swap');
-  m.run(20);
-  assert.equal(m.sw.entity('gun-p1').read(Gun).weapon, 'bazooka', 'Q cycles pistol → rifle → bazooka');
-  const tile = (w: World, layer: string, x: number, y: number) => { const tm = w.entity('arena-map').read(Tilemap); return tm.layers.find((l) => l.name === layer)!.tiles[y * tm.width + x]!; };
-  assert.ok(tile(m.sw, 'ground', 14, 13) >= 0);
-  m.a.client.input.set('aim', [1, 0]);
-  m.sw.entity('fighter-p2').write(Fighter).invulnerable = 60; // sem knockback: o teste quer ver p2 cair no buraco
-  m.a.client.input.press('fire'); // o foguete passa por baixo de p2 e bate no lado do bloco
-  m.run(40);
-  assert.equal(tile(m.sw, 'ground', 14, 13), -1, 'hole in the block');
-  assert.equal(tile(m.sw, 'ground', 14, 14), -1);
-  assert.ok(tile(m.sw, 'ground', 17, 13) >= 0, 'outside the radius stays');
-  assert.equal(tile(m.sw, 'bedrock', 14, 15), 29, 'bedrock is indestructible');
-  assert.ok(m.sw.entity('fighter-p2').read(Transform2D).y > 15 * 18 - 20, `p2 fell into the hole (y ${m.sw.entity('fighter-p2').read(Transform2D).y})`);
-  m.run(30);
-  const serverMap = JSON.stringify(m.sw.entity('arena-map').read(Tilemap));
-  assert.equal(JSON.stringify(m.b.world.entity('arena-map').read(Tilemap)), serverMap, 'p2 sees the same hole');
-  assert.equal(JSON.stringify(m.a.world.entity('arena-map').read(Tilemap)), serverMap, 'the shooter (predicted, then reconciled) too');
-
-  // Agora no mesmo nível: tiro direto.
-  place('p2', 262, 15 * 18 - 12);
-  m.run(80); // recarga da bazuca
-  const before = fighter(m.sw, 'p2').hp;
-  m.a.client.input.press('fire');
-  m.run(30);
-  assert.equal(fighter(m.sw, 'p2').hp, before - 3, `the blast took 3 hp (hp ${fighter(m.sw, 'p2').hp})`);
 });
 
 test('player names: typed in the lobby (saved for the next visit), sent as profile, shown above each fighter and on both scoreboards', async () => {

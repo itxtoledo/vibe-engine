@@ -1,9 +1,9 @@
-/** Dano, morte e explosão, usados pela bala, pelo rifle, pela faca e pela bazuca (rodam igual no servidor e na predição do cliente). */
+/** Dano e morte, usados pela bala, pelo rifle e pela faca (rodam igual no servidor e na predição do cliente). */
 import type { EntityRef, EventDef, World } from '@vibe-engine/core';
-import { RigidBody2D, Sprite, Transform2D, destroyTiles, overlap } from '@vibe-engine/2d';
+import { RigidBody2D, Sprite, Transform2D } from '@vibe-engine/2d';
 import { Fighter } from '../components/fighter.component.ts';
-import { Arena, Rocket } from '../components/gun.component.ts';
-import { FighterHit, FighterKilled, RocketExploded } from '../events/combat.events.ts';
+import { Arena } from '../components/gun.component.ts';
+import { FighterHit, FighterKilled } from '../events/combat.events.ts';
 
 type Emit = <P>(event: EventDef<P>, payload: P) => void;
 
@@ -39,18 +39,3 @@ export function kill(world: World, e: EntityRef, by: string, emit: Emit) {
   e.write(Sprite).alpha = 0;
 }
 
-/**
- * O foguete explode onde está: abre um buraco no cenário (a rocha fica) e fere quem estiver no raio.
- * `overlap` sem `by`: ninguém mira uma explosão, então não há lag compensation. Os tiles saem antes,
- * então a parede que a explosão derrubou não protege ninguém.
- */
-export function explode(world: World, rocket: EntityRef, emit: Emit): void {
-  const r = rocket.read(Rocket);
-  const at = rocket.read(Transform2D);
-  const tiles = destroyTiles(world.entity('arena-map'), { x: at.x, y: at.y, radius: r.radius }, emit);
-  const hits = overlap(world, { at, radius: r.radius, filter: (e) => e.has(Fighter) && e.read(Fighter).respawn === 0 });
-  let landed = 0;
-  for (const h of hits) if (hurt(world, world.entity(h.entity), r.owner, r.damage, world.entity(h.entity).read(Transform2D).x - at.x, emit)) landed++;
-  emit(RocketExploded, { rocket: rocket.id, owner: r.owner, x: at.x, y: at.y, radius: r.radius, tiles: tiles.length, hits: landed });
-  world.despawn(rocket.id);
-}

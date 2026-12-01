@@ -32,8 +32,8 @@ export function buildArena({ spawn, params }: SceneSetupContext, map: GridMap): 
         }),
       },
       planks: { match: 'plank', collides: true, tiles: edges({ single: 47, left: 48, mid: 49, right: 50 }) },
-      // Borda e fundo: `destroyTiles` (bazuca) não remove esta camada.
-      bedrock: { match: 'bedrock', collides: true, indestructible: true, tiles: 29 },
+      // Borda e fundo.
+      bedrock: { match: 'bedrock', collides: true, tiles: 29 },
     },
   }))]);
   const size = { width: map.width * TILE, height: map.height * TILE };

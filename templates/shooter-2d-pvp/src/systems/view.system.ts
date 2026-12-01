@@ -5,7 +5,7 @@ import { Fighter } from '../components/fighter.component.ts';
 import { Arena, Connection, Gun } from '../components/gun.component.ts';
 
 /** Câmera e HUD são de cada cliente (`net: 'local'`): seguem e mostram o lutador de `localPlayer`. */
-const WEAPON_NAMES: Record<string, string> = { pistol: 'pistola', rifle: 'rifle', bazooka: 'bazuca' };
+const WEAPON_NAMES: Record<string, string> = { pistol: 'pistola', rifle: 'rifle' };
 
 export const LocalView = defineSystem('view.local', {
   stage: 'update',

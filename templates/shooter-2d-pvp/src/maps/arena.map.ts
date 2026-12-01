@@ -1,6 +1,6 @@
 import { defineMap } from '@vibe-engine/core';
 
-/** A arena. `S` = ponto de nascimento (um por jogador, em ordem de entrada); `%` = rocha (a bazuca não destrói). `vibe map show arena`. */
+/** A arena. `S` = ponto de nascimento (um por jogador, em ordem de entrada); `%` = rocha (borda e fundo). `vibe map show arena`. */
 export default defineMap('arena', {
   legend: { '#': 'ground', '=': 'plank', '%': 'bedrock', S: 'spawn' },
   needsBelow: { S: ['ground', 'plank', 'bedrock'] },

@@ -1,11 +1,11 @@
 import { defineSystem, type EntityRef } from '@vibe-engine/core';
 import { Collider2D, Grounded, RigidBody2D, Sprite, Transform2D, overlap, raycast } from '@vibe-engine/2d';
 import { Fighter } from '../components/fighter.component.ts';
-import { Arena, Bullet, Gun, Rocket, Tracer } from '../components/gun.component.ts';
-import { KnifeSwung, RifleFired, RocketFired, ShotFired, WeaponSwapped } from '../events/combat.events.ts';
-import { explode, hurt } from '../rules/damage.ts';
+import { Arena, Bullet, Gun, Tracer } from '../components/gun.component.ts';
+import { KnifeSwung, RifleFired, ShotFired, WeaponSwapped } from '../events/combat.events.ts';
+import { hurt } from '../rules/damage.ts';
 
-const NEXT_WEAPON = { pistol: 'rifle', rifle: 'bazooka', bazooka: 'pistol' } as const;
+const NEXT_WEAPON = { pistol: 'rifle', rifle: 'pistol' } as const;
 const KNIFE = { radius: 20, angle: 1.1, damage: 2, cooldown: 24 };
 /** Só lutadores vivos são alvo (morto fica escondido fora do mapa). */
 const alive = (e: EntityRef) => e.has(Fighter) && e.read(Fighter).respawn === 0;
@@ -46,8 +46,8 @@ export const GunControl = defineSystem('gun.control', {
       t.x = p.x + dir.x * (4 - gun.kick);
       t.y = p.y + 5 + dir.y * (4 - gun.kick);
       t.rotation = Math.atan2(dir.y, dir.x);
-      t.scaleX = gun.weapon === 'rifle' ? 1.6 : gun.weapon === 'bazooka' ? 1.3 : 1; // shortcut: rifle e bazuca são a pistola esticada até terem arte própria
-      t.scaleY = (dir.x < 0 ? -1 : 1) * (gun.weapon === 'bazooka' ? 1.6 : 1);
+      t.scaleX = gun.weapon === 'rifle' ? 1.6 : 1; // shortcut: o rifle é a pistola esticada até ter arte própria
+      t.scaleY = dir.x < 0 ? -1 : 1;
       if (gun.cooldown > 0) gun.cooldown--;
       if (gun.knifeCooldown > 0) gun.knifeCooldown--;
       if (f.respawn > 0 || !playing) continue;
@@ -86,22 +86,6 @@ export const GunControl = defineSystem('gun.control', {
         continue;
       }
 
-      if (gun.weapon === 'bazooka') {
-        gun.cooldown = gun.bazookaRate;
-        gun.kick = 6;
-        body.velocity.x -= dir.x * gun.recoil * 2.5;
-        const id = `rocket-${gun.owner}-${gun.shots}`;
-        world.spawn(id, [
-          Transform2D({ ...muzzle, rotation: t.rotation }),
-          Sprite({ width: 8, height: 4, color: '#2a2a2a', layer: 4 }), // shortcut: retângulo até ter arte própria
-          RigidBody2D({ type: 'kinematic', velocity: { x: dir.x * gun.rocketSpeed, y: dir.y * gun.rocketSpeed } }),
-          Collider2D.circle({ radius: 3, trigger: true }),
-          Rocket({ owner: gun.owner }),
-        ]);
-        emit(RocketFired, { gun: g.id, rocket: id, dir: { x: dir.x, y: dir.y } });
-        continue;
-      }
-
       gun.cooldown = gun.rate;
       gun.kick = 3;
       body.velocity.x -= dir.x * gun.recoil;
@@ -123,14 +107,6 @@ export const BulletLifetime = defineSystem('gun.bullet-lifetime', {
   query: [Bullet],
   update({ entities, world }) {
     for (const e of entities) if (--e.write(Bullet).ttl <= 0) world.despawn(e.id);
-  },
-});
-
-/** Foguete que não acertou nada explode no fim do alcance. */
-export const RocketLifetime = defineSystem('gun.rocket-lifetime', {
-  query: [Rocket],
-  update({ entities, world, emit }) {
-    for (const e of entities) if (--e.write(Rocket).ttl <= 0) explode(world, e, emit);
   },
 });
 

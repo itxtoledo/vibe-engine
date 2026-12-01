@@ -1,28 +1,18 @@
 import { defineSystem } from '@vibe-engine/core';
 import { RigidBody2D, Sprite, Tilemap, Transform2D, TriggerEnter, pairWith } from '@vibe-engine/2d';
 import { Fighter } from '../components/fighter.component.ts';
-import { Arena, Bullet, Rocket } from '../components/gun.component.ts';
+import { Arena, Bullet } from '../components/gun.component.ts';
 import { BulletImpact, FighterRespawned, MatchOver } from '../events/combat.events.ts';
-import { explode, hurt, kill } from '../rules/damage.ts';
+import { hurt, kill } from '../rules/damage.ts';
 
 const SPAWN_SHIELD = 90;
 
-/** Bala × lutador (dano, knockback, morte, placar), bala × cenário e foguete × qualquer um dos dois (explosão). Autoritativo no servidor; o cliente prevê e é corrigido. */
+/** Bala × lutador (dano, knockback, morte, placar), bala × cenário. Autoritativo no servidor; o cliente prevê e é corrigido. */
 export const Combat = defineSystem('combat.hits', {
   stage: 'postPhysics',
   reads: [TriggerEnter],
   update({ world, events, emit }) {
-    const exploded = new Set<string>(); // despawn só vale no fim do stage: um foguete que toca duas coisas no mesmo tick explode uma vez
     for (const hit of events.read(TriggerEnter)) {
-      const blast = pairWith(world, hit, Rocket);
-      if (blast) {
-        const [rocket, target] = blast;
-        if (exploded.has(rocket.id)) continue;
-        const f = target.has(Fighter) ? target.read(Fighter) : null;
-        // Explode no cenário ou num lutador vivo que não seja quem atirou (a saída do cano não conta).
-        if (target.has(Tilemap) || (f && f.owner !== rocket.read(Rocket).owner && f.respawn === 0)) { exploded.add(rocket.id); explode(world, rocket, emit); }
-        continue;
-      }
       const shot = pairWith(world, hit, Bullet);
       if (!shot) continue;
       const [bullet, target] = shot;

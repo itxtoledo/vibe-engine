@@ -3,18 +3,15 @@ import { defineComponent, t } from '@vibe-engine/core';
 /**
  * A arma de um lutador (`gun-<player>`). Segurar o tiro dispara a cada `rate` ticks.
  * `pistol` atira balas (simuladas no servidor); `rifle` é tiro instantâneo (raycast com
- * lag compensation: vale o que o atirador viu); `bazooka` atira foguetes (simulados no servidor)
- * que explodem no cenário: abrem buraco no chão (`destroyTiles`) e ferem em área. A faca é de todo lutador (`knifeCooldown`).
+ * lag compensation: vale o que o atirador viu). A faca é de todo lutador (`knifeCooldown`).
  */
 export const Gun = defineComponent('Gun', {
   owner: t.string({ doc: 'id do jogador' }),
-  weapon: t.enum(['pistol', 'rifle', 'bazooka'] as const, { default: 'pistol' }),
+  weapon: t.enum(['pistol', 'rifle'] as const, { default: 'pistol' }),
   rate: t.int({ default: 12, min: 1, doc: 'pistola' }),
   rifleRate: t.int({ default: 45, min: 1 }),
   rifleRange: t.number({ default: 420, unit: 'px' }),
   rifleDamage: t.int({ default: 2, min: 1 }),
-  bazookaRate: t.int({ default: 70, min: 1 }),
-  rocketSpeed: t.number({ default: 240, unit: 'px/s' }),
   knifeCooldown: t.int({ min: 0 }),
   cooldown: t.int({ min: 0 }),
   bulletSpeed: t.number({ default: 340, unit: 'px/s' }),
@@ -31,14 +28,6 @@ export const Bullet = defineComponent('Bullet', {
   owner: t.string(),
   ttl: t.int({ default: 70, min: 0 }),
   damage: t.int({ default: 1, min: 1 }),
-});
-
-/** Foguete da bazuca (`rocket-<player>-<n>`): explode ao tocar cenário ou lutador, ou quando `ttl` acaba. */
-export const Rocket = defineComponent('Rocket', {
-  owner: t.string(),
-  ttl: t.int({ default: 90, min: 0 }),
-  radius: t.number({ default: 30, unit: 'px', doc: 'raio da explosão (tiles e dano)' }),
-  damage: t.int({ default: 3, min: 1 }),
 });
 
 /** A partida (entidade `arena`): tamanho, regras da sala e estado. */

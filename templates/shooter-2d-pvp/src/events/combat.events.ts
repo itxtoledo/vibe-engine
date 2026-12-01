@@ -11,5 +11,3 @@ export const RifleFired = defineEvent<{ gun: string; from: { x: number; y: numbe
 export const KnifeSwung = defineEvent<{ fighter: string; x: number; y: number; dir: { x: number; y: number }; hits: number }>('knife.swung');
 export const WeaponSwapped = defineEvent<{ gun: string; weapon: string }>('gun.swapped');
 export const BulletImpact = defineEvent<{ x: number; y: number }>('bullet.impact');
-export const RocketFired = defineEvent<{ gun: string; rocket: string; dir: { x: number; y: number } }>('gun.rocket-fired');
-export const RocketExploded = defineEvent<{ rocket: string; owner: string; x: number; y: number; radius: number; tiles: number; hits: number }>('rocket.exploded');
