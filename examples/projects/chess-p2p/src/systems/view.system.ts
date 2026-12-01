@@ -4,6 +4,8 @@ import { Game, PieceView, Selection, SquareView } from '../components/chess.comp
 import { file, inCheck, kingSquare, legalMoves, parseFen, rank, type Color } from '../rules/chess.ts';
 
 export const SQUARE = 72;
+/** Tamanho da peça. O `Label2D` ancora o texto pela base (feito para nomes acima da cabeça), com a caixa de 1,2 × o tamanho: para centrar na casa o deslocamento é +0,6 × o tamanho. */
+export const PIECE = 58;
 const GLYPH: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
 const LIGHT = '#d9d5c7';
 const DARK = '#a9a493';
