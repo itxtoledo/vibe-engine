@@ -26,12 +26,116 @@ export interface VibeConfig {
    * Multiplayer (RFC-004): com isto, `vibe dev` sobe o servidor do jogo junto e o
    * browser vira cliente (predição + reconciliação). `vibe serve` roda o servidor.
    */
-  /** `lagCompensation`: ajuste da lag compensation das consultas com `by` (ver NetServerOptions); `false` desliga. */
-  net?: { port?: number; url?: string; snapshotEvery?: number; maxPlayers?: number; lagCompensation?: { maxTicks?: number; tolerance?: { px?: number; m?: number } } | false };
+  net?: NetConfig;
   /** Tema da UI: fonte, cor e estilos nomeados com estados (`ui.styles.button`, `UiStyle({ use })`). */
   ui?: UiTheme;
   /** Capabilities do agente (ainda não aplicadas pela CLI). */
   agent?: { capabilities?: string[] };
+}
+
+/**
+ * Rede (RFC-004). Tudo opcional: sem um campo, vale o padrão da engine. `vibe net bench`
+ * mede o efeito de cada mudança.
+ */
+export interface NetConfig {
+  /** Porta do servidor no `vibe dev`/`vibe serve` (padrão 8787). */
+  port?: number;
+  /** Onde o browser conecta (`/ws` no build: mesmo servidor da página). */
+  url?: string;
+  /** Jogadores por sala sem `*.room.ts` (padrão 8). */
+  maxPlayers?: number;
+  /** Snapshots por segundo que o servidor manda (padrão tickRate / 3: 20 a 60 Hz). Mais = outros mais perto do presente, mais banda. */
+  snapshotRate?: number;
+  /** O mesmo em ticks entre snapshots (antigo; `snapshotRate` vence). */
+  snapshotEvery?: number;
+  /** Quanto no passado as entidades dos outros jogadores (`NetOwner`) são desenhadas. `false` = sem interpolação (seguem a previsão). */
+  interpolation?: { delayMs?: number } | false;
+  /** Correção do servidor maior que `teleport` (px no 2D, m no 3D) salta em vez de deslizar (respawn). Padrão 48 px / 2 m. */
+  smoothing?: { teleport?: { px?: number; m?: number } };
+  /** Ticks de input que o cliente tenta manter na fila do servidor (padrão 2). Mais = aguenta mais jitter, responde um pouco depois. */
+  input?: { targetBuffer?: number };
+  /** Lag compensation das consultas com `by` (raycast/overlap). `false` desliga. */
+  lagCompensation?: { maxTicks?: number; tolerance?: { px?: number; m?: number } } | false;
+}
+
+/** Padrões da engine para a rede (o cliente e o servidor leem daqui; `vibe info` mostra o efetivo). */
+export const NET_DEFAULTS = {
+  snapshotEvery: 3,
+  interpolationTicks: 6,
+  targetBuffer: 2,
+  teleport: { px: 48, m: 2 },
+  lagCompensation: { maxTicks: 30, tolerance: { px: 32, m: 1 } },
+} as const;
+
+/** O que vale de fato com este config (padrões preenchidos), em ticks e em ms. */
+export function effectiveNet(config: Pick<VibeConfig, 'net' | 'tickRate'>) {
+  const tickRate = config.tickRate ?? 60;
+  const { client, server } = netSettings(config);
+  const every = server.snapshotEvery ?? NET_DEFAULTS.snapshotEvery;
+  const interp = client.interpolationTicks ?? NET_DEFAULTS.interpolationTicks;
+  const lag = server.lagCompensation === false ? false as const : {
+    maxTicks: server.lagCompensation?.maxTicks ?? NET_DEFAULTS.lagCompensation.maxTicks,
+    tolerance: { ...NET_DEFAULTS.lagCompensation.tolerance, ...server.lagCompensation?.tolerance },
+  };
+  return {
+    snapshotEvery: every,
+    snapshotsPerSecond: Math.round((tickRate / every) * 100) / 100,
+    interpolation: interp === 0 ? false as const : { ticks: interp, ms: Math.round((interp * 1000) / tickRate) },
+    teleport: { ...NET_DEFAULTS.teleport, ...client.smoothMax },
+    targetBuffer: client.targetBuffer ?? NET_DEFAULTS.targetBuffer,
+    lagCompensation: lag,
+  };
+}
+
+const NET_KEYS = ['port', 'url', 'maxPlayers', 'snapshotRate', 'snapshotEvery', 'interpolation', 'smoothing', 'input', 'lagCompensation'];
+
+/** Primeiro problema do `net` do config (para o erro apontar o campo), ou null. */
+export function netConfigProblem(net: unknown): string | null {
+  if (typeof net !== 'object' || net === null || Array.isArray(net)) return `net: expected an object, got ${JSON.stringify(net)}`;
+  const n = net as Record<string, unknown>;
+  for (const k of Object.keys(n)) if (!NET_KEYS.includes(k)) return `net: unknown key '${k}' (known: ${NET_KEYS.join(', ')})`;
+  const int = (v: unknown, min: number) => v === undefined || (Number.isInteger(v) && (v as number) >= min);
+  const pos = (v: unknown) => v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
+  const obj = (v: unknown, keys: string[]) => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).every((k) => keys.includes(k));
+  if (!int(n.port, 1)) return `net.port: expected an integer port, got ${JSON.stringify(n.port)}`;
+  if (n.url !== undefined && typeof n.url !== 'string') return `net.url: expected a string, got ${JSON.stringify(n.url)}`;
+  if (!int(n.maxPlayers, 1)) return `net.maxPlayers: expected an integer ≥ 1, got ${JSON.stringify(n.maxPlayers)}`;
+  if (n.snapshotRate !== undefined && !(typeof n.snapshotRate === 'number' && n.snapshotRate > 0)) return `net.snapshotRate: expected snapshots per second > 0, got ${JSON.stringify(n.snapshotRate)}`;
+  if (!int(n.snapshotEvery, 1)) return `net.snapshotEvery: expected an integer ≥ 1, got ${JSON.stringify(n.snapshotEvery)}`;
+  const i = n.interpolation;
+  if (i !== undefined && i !== false && !(obj(i, ['delayMs']) && pos((i as { delayMs?: unknown }).delayMs))) return `net.interpolation: expected false or { delayMs?: number ≥ 0 }, got ${JSON.stringify(i)}`;
+  const tol = (v: unknown) => v === undefined || (obj(v, ['px', 'm']) && pos((v as { px?: unknown }).px) && pos((v as { m?: unknown }).m));
+  const sm = n.smoothing;
+  if (sm !== undefined && !(obj(sm, ['teleport']) && tol((sm as { teleport?: unknown }).teleport))) return `net.smoothing: expected { teleport?: { px?: number ≥ 0, m?: number ≥ 0 } }, got ${JSON.stringify(sm)}`;
+  const inp = n.input;
+  if (inp !== undefined && !(obj(inp, ['targetBuffer']) && int((inp as { targetBuffer?: unknown }).targetBuffer, 0))) return `net.input: expected { targetBuffer?: integer ≥ 0 }, got ${JSON.stringify(inp)}`;
+  const lag = n.lagCompensation;
+  if (lag !== undefined && lag !== false && !(obj(lag, ['maxTicks', 'tolerance']) && int((lag as { maxTicks?: unknown }).maxTicks, 0) && tol((lag as { tolerance?: unknown }).tolerance)))
+    return `net.lagCompensation: expected false or { maxTicks?: integer ≥ 0, tolerance?: { px?: number ≥ 0, m?: number ≥ 0 } }, got ${JSON.stringify(lag)}`;
+  return null;
+}
+
+/**
+ * O `net` do config traduzido nas opções do cliente (`createNetClient`/`createRoomClient`) e do
+ * servidor (`createNetServer`/`startRoomServer`). Só os campos que o jogo definiu: o resto fica
+ * no padrão da engine. Uma função para os dois lados, para nunca divergirem.
+ */
+export function netSettings(config: Pick<VibeConfig, 'net' | 'tickRate'>): {
+  client: { interpolationTicks?: number; smoothMax?: { px?: number; m?: number }; targetBuffer?: number };
+  server: { snapshotEvery?: number; lagCompensation?: NonNullable<NetConfig['lagCompensation']> };
+} {
+  const net = config.net ?? {};
+  const tickMs = 1000 / (config.tickRate ?? 60);
+  const client: ReturnType<typeof netSettings>['client'] = {};
+  const server: ReturnType<typeof netSettings>['server'] = {};
+  const every = net.snapshotRate !== undefined ? Math.max(1, Math.round(1000 / net.snapshotRate / tickMs)) : net.snapshotEvery;
+  if (every !== undefined) server.snapshotEvery = every;
+  if (net.lagCompensation !== undefined) server.lagCompensation = net.lagCompensation;
+  if (net.interpolation === false) client.interpolationTicks = 0;
+  else if (net.interpolation?.delayMs !== undefined) client.interpolationTicks = Math.round(net.interpolation.delayMs / tickMs);
+  if (net.smoothing?.teleport) client.smoothMax = net.smoothing.teleport;
+  if (net.input?.targetBuffer !== undefined) client.targetBuffer = net.input.targetBuffer;
+  return { client, server };
 }
 
 const KEYS = ['name', 'dimension', 'tickRate', 'startScene', 'input', 'render', 'physics', 'audio', 'net', 'ui', 'agent'];
@@ -46,12 +150,7 @@ export function defineConfig(config: VibeConfig): VibeConfig {
   if (config.input !== undefined && !String(config.input).endsWith('.input.ts')) fail(`input: expected a path to a *.input.ts file, got ${JSON.stringify(config.input)}`);
   const g = config.physics ? config.physics.gravity : undefined;
   if (g !== undefined && (!Array.isArray(g) || g.length !== (config.dimension === '2d' ? 2 : 3) || !g.every(Number.isFinite))) fail(`physics.gravity: expected [${config.dimension === '2d' ? 'x, y' : 'x, y, z'}], got ${JSON.stringify(g)}`);
-  if (config.net !== undefined && (typeof config.net !== 'object' || (config.net.port !== undefined && !Number.isInteger(config.net.port)))) fail(`net: expected { port?, url?, snapshotEvery?, maxPlayers?, lagCompensation? }, got ${JSON.stringify(config.net)}`);
-  const lag = config.net?.lagCompensation;
-  if (lag !== undefined && lag !== false && (typeof lag !== 'object' || lag === null
-    || (lag.maxTicks !== undefined && !(Number.isInteger(lag.maxTicks) && lag.maxTicks >= 0))
-    || (lag.tolerance !== undefined && (typeof lag.tolerance !== 'object' || [lag.tolerance.px, lag.tolerance.m].some((v) => v !== undefined && !(typeof v === 'number' && v >= 0))))))
-    fail(`net.lagCompensation: expected false or { maxTicks?: integer ≥ 0, tolerance?: { px?: number ≥ 0, m?: number ≥ 0 } }, got ${JSON.stringify(lag)}`);
+  if (config.net !== undefined) { const problem = netConfigProblem(config.net); if (problem) fail(problem); }
   const a = config.audio;
   if (a !== undefined) {
     const num = (v: unknown, ok: (n: number) => boolean) => v === undefined || (typeof v === 'number' && ok(v));

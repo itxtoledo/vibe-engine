@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { componentById, createRandom, type InputValue, type World } from '@vibe-engine/core';
+import { componentById, createRandom, netSettings, type InputValue, type World } from '@vibe-engine/core';
 import { CliError, defineCommand } from './registry.ts';
 import { CONFIG_FILE, PROJECT_ERRORS, createWorld, loadProject, type Project } from './project.ts';
 import { writeRun } from './artifacts.ts';
@@ -50,7 +50,7 @@ export const netBench = defineCommand<NetBenchOutput>({
     seconds: { type: 'number', default: 20, doc: 'simulated seconds (the first 2 s are warm-up, not measured)' },
     scene: { type: 'string', doc: 'scene the server runs (default: the first *.room.ts scene, else startScene)' },
     seed: { type: 'number', default: 1, doc: 'seed of the network and of the random input' },
-    'snapshot-every': { type: 'number', doc: 'override net.snapshotEvery (ticks between snapshots)' },
+    'snapshot-every': { type: 'number', doc: 'override net.snapshotRate/snapshotEvery (ticks between snapshots)' },
     'interpolation-ticks': { type: 'number', doc: 'override the client interpolation delay in ticks (0 = off)' },
   },
   output: {
@@ -89,19 +89,20 @@ export const netBench = defineCommand<NetBenchOutput>({
     const scene = (flags.scene as string | undefined) ?? room?.scene ?? project.config.startScene ?? project.scenes[0]?.id;
     if (!scene || !project.scenes.some((s) => s.id === scene)) throw new CliError('scene-not-found', `scene '${scene}' does not exist`, { detail: { scenes: project.scenes.map((s) => s.id) } });
     const params = room ? { room: { id: 'bench', type: room.id, name: 'bench' }, rules: room.resolveRules?.({}) ?? {} } : undefined;
-    const snapshotEvery = (flags['snapshot-every'] as number | undefined) ?? net.snapshotEvery ?? 3;
+    const settings = netSettings(project.config);
+    const snapshotEvery = (flags['snapshot-every'] as number | undefined) ?? settings.server.snapshotEvery ?? 3;
 
     const open = async () => { const w = await createWorld(project as Project, 1); await w.start(scene, params); return w; };
     const clock = netPkg.createClock();
     const serverWorld = await open();
-    const server = netPkg.createNetServer(serverWorld, { snapshotEvery, ...(net.lagCompensation !== undefined ? { lagCompensation: net.lagCompensation } : {}) });
+    const server = netPkg.createNetServer(serverWorld, { ...settings.server, snapshotEvery });
     const peers: Array<{ world: World; client: ReturnType<typeof netPkg.createNetClient>; link: ReturnType<typeof netPkg.createLoopback>; rng: ReturnType<typeof createRandom>; next: number }> = [];
     for (let i = 0; i < clients; i++) {
       const link = netPkg.createLoopback(clock, { latencyMs: latency, jitterMs: jitter, lossPercent: loss, mode, seed: seed * 1000 + i + 1 });
       server.connect(link.server);
       const world = await open();
       const interp = flags['interpolation-ticks'] as number | undefined;
-      const client = netPkg.createNetClient(world, link.client, { now: () => clock.now, ...(interp !== undefined ? { interpolationTicks: interp } : {}) });
+      const client = netPkg.createNetClient(world, link.client, { ...settings.client, now: () => clock.now, ...(interp !== undefined ? { interpolationTicks: interp } : {}) });
       peers.push({ world, client, link, rng: createRandom(seed * 7919 + i), next: 0 });
     }
 

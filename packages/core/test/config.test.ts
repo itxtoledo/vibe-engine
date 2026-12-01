@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defineConfig } from '@vibe-engine/core';
+import { NET_DEFAULTS, defineConfig, effectiveNet, netSettings } from '@vibe-engine/core';
 
 test('defineConfig validates keys, dimension, tickRate, startScene, input and gravity', () => {
   const ok = defineConfig({ dimension: '2d', tickRate: 30, startScene: 'level-1', input: './src/controls.input.ts', physics: { gravity: [0, 980] } });
@@ -29,4 +29,26 @@ test('ui theme: known keys and props, states one level deep', () => {
   assert.throws(() => defineConfig({ dimension: '2d', ui: { styles: { button: { hover: { hover: {} } } as never } } }), /styles.button.hover: unknown property 'hover'/);
   assert.throws(() => defineConfig({ dimension: '2d', ui: { styles: { button: { enter: 'spin' } as never } } }), /styles.button.enter: invalid value "spin"/);
   assert.throws(() => defineConfig({ dimension: '2d', ui: { styles: { Title: {} } } }), /kebab-case/);
+});
+
+test('net config: every field validated with the field name; netSettings turns it into client/server options; effectiveNet fills the defaults', () => {
+  const bad = (net: unknown, re: RegExp) => assert.throws(() => defineConfig({ dimension: '2d', net: net as never }), re);
+  bad({ snapshotHz: 30 }, /net: unknown key 'snapshotHz'/);
+  bad({ snapshotRate: 0 }, /net\.snapshotRate/);
+  bad({ interpolation: { delayMs: -5 } }, /net\.interpolation/);
+  bad({ interpolation: true }, /net\.interpolation/);
+  bad({ smoothing: { teleport: { px: 'far' } } }, /net\.smoothing/);
+  bad({ input: { targetBuffer: 1.5 } }, /net\.input/);
+  bad({ port: 'x' }, /net\.port/);
+
+  assert.deepEqual(netSettings({ net: {} }), { client: {}, server: {} }, 'nothing set: engine defaults everywhere');
+  const s = netSettings({ tickRate: 60, net: { snapshotRate: 30, interpolation: { delayMs: 50 }, smoothing: { teleport: { px: 64 } }, input: { targetBuffer: 3 }, lagCompensation: false } });
+  assert.deepEqual(s, { client: { interpolationTicks: 3, smoothMax: { px: 64 }, targetBuffer: 3 }, server: { snapshotEvery: 2, lagCompensation: false } });
+  assert.equal(netSettings({ net: { interpolation: false } }).client.interpolationTicks, 0);
+  assert.equal(netSettings({ tickRate: 30, net: { snapshotRate: 30 } }).server.snapshotEvery, 1, 'rate in Hz, converted with the tick rate');
+  assert.equal(netSettings({ net: { snapshotEvery: 4, snapshotRate: 60 } }).server.snapshotEvery, 1, 'snapshotRate wins over snapshotEvery');
+
+  const e = effectiveNet({ net: {} });
+  assert.deepEqual(e, { snapshotEvery: NET_DEFAULTS.snapshotEvery, snapshotsPerSecond: 20, interpolation: { ticks: 6, ms: 100 }, teleport: { px: 48, m: 2 }, targetBuffer: 2, lagCompensation: { maxTicks: 30, tolerance: { px: 32, m: 1 } } });
+  assert.equal(effectiveNet({ net: { interpolation: false } }).interpolation, false);
 });

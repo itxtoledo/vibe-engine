@@ -5,7 +5,7 @@
  * re-simula os ticks que o servidor ainda não viu com o input que guardou. Os
  * outros jogadores seguem o último input conhecido até o próximo snapshot.
  */
-import { componentById, type HitClaim, type InputValue, type NetState, type Vec3, type World } from '@vibe-engine/core';
+import { NET_DEFAULTS, componentById, type HitClaim, type InputValue, type NetState, type Vec3, type World } from '@vibe-engine/core';
 import { positions } from './positions.ts';
 import { PROTOCOL, type Link, type RemoteEvent, type ServerMessage } from './protocol.ts';
 import { applyDelta } from './delta.ts';
@@ -50,7 +50,7 @@ export interface NetClient {
 }
 
 export function createNetClient(world: World, link: Link, opts: NetClientOptions = {}): NetClient {
-  const target = opts.targetBuffer ?? 2;
+  const target = opts.targetBuffer ?? NET_DEFAULTS.targetBuffer;
   let player: string | null = null;
   let ready = false;
   let rejected: NetClient['rejected'] = null;
@@ -116,7 +116,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   // Interpolação das entidades dos outros jogadores: a posição desenhada é a do servidor no tick
   // `renderAt` (entre dois snapshots), aplicada como deslocamento visual sobre a simulação prevista.
   // Assim a mira (raycast/overlap com `by`) e os rótulos usam o que a tela mostra, sem tocar no estado.
-  const delay = opts.interpolationTicks ?? 6;
+  const delay = opts.interpolationTicks ?? NET_DEFAULTS.interpolationTicks;
   /** Ticks no máximo para um projétil dos outros alcançar o presente (o resto do caminho ele já está certo). */
   const MAX_CATCH_UP = 6;
     const statePositions = new Map<number, Map<string, { x: number; y: number; z: number; owner: string; present: boolean }>>();
@@ -226,7 +226,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
       if (!was) continue;
       const d = { x: was.x - now.x, y: was.y - now.y, z: was.z - now.z };
       const len = Math.hypot(d.x, d.y, d.z);
-      if (len < (now.m ? 0.001 : 0.05) || len > (now.m ? opts.smoothMax?.m ?? 2 : opts.smoothMax?.px ?? 48)) continue;
+      if (len < (now.m ? 0.001 : 0.05) || len > (now.m ? opts.smoothMax?.m ?? NET_DEFAULTS.teleport.m : opts.smoothMax?.px ?? NET_DEFAULTS.teleport.px)) continue;
       const o = world.visualOffsets.get(id) ?? { x: 0, y: 0, z: 0 };
       world.visualOffsets.set(id, { x: o.x + d.x, y: o.y + d.y, z: o.z + d.z });
       stats.corrections++;

@@ -223,6 +223,13 @@ Pacote `@vibe-engine/net` (shared: sem DOM, sem Node), perfil `realtime-authorit
 
 Com perda no TCP, os outros passam a ser desenhados ~4× mais no passado. A interpolação adaptativa cobre os buracos da retransmissão. É o "atrasado e mole" do playtest; as próximas fases atacam isso.
 
+**Parte 16 (config de rede de ponta a ponta):**
+- **Opções do `vibe.config.ts`:** o `net` virou `NetConfig` (core): `snapshotRate` (Hz; `snapshotEvery` continua aceito), `interpolation: { delayMs } | false`, `smoothing.teleport`, `input.targetBuffer` e `lagCompensation`.
+- **Validação:** feita por `netConfigProblem`; campo desconhecido ou valor fora da faixa falha com o nome do campo.
+- **Tradução para os dois lados:** `netSettings(config)` monta as opções do cliente e do servidor. É usado pela entrada gerada do browser (`createRoomClient`), pelo servidor gerado (`server.mjs`), pelo `vibe serve` e pelo `vibe net bench`.
+- **Padrões e valores em vigor:** os padrões estão em `NET_DEFAULTS`, lido pelo cliente e pelo servidor. `effectiveNet(config)` mostra o que vale de fato (`vibe info`).
+- **Comportamento:** nenhum padrão mudou.
+
 ## Código ilustrativo
 
 ```ts

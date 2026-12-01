@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { netSettings } from '@vibe-engine/core';
 import { CliError, defineCommand } from './registry.ts';
 import { CONFIG_FILE, PROJECT_ERRORS, createWorld, loadProject, projectVersion } from './project.ts';
 import { DEFAULT_NET_PORT } from './vite-plugin.ts';
@@ -36,8 +37,7 @@ export const serve = defineCommand<{ url: string; port: number; rooms: string[];
     try {
       server = await mod.startRoomServer({
         rooms, port, host: flags.host as string, version, tickRate: project.config.tickRate ?? 60,
-        ...(net.snapshotEvery ? { snapshotEvery: net.snapshotEvery } : {}),
-        ...(net.lagCompensation !== undefined ? { lagCompensation: net.lagCompensation } : {}),
+        ...netSettings(project.config).server,
         createWorld: async (def: { scene: string }, params: unknown) => { const w = await createWorld(project, 1); await w.start(def.scene, params); return w; },
       });
     } catch (err) {

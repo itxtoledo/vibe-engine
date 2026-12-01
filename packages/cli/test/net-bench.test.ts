@@ -28,3 +28,28 @@ test('net bench: measures what players feel; same seed, same match; TCP loss sho
   assert.ok(lossy.json.interpDelayMs.mean > a.json.interpDelayMs.mean * 1.5, `TCP loss pushes the interpolation back (${a.json.interpDelayMs.mean} → ${lossy.json.interpDelayMs.mean} ms)`);
   assert.equal((await bench('--mode', 'tcp')).json.error.code, 'usage');
 });
+
+test('net settings from vibe.config.ts reach the client and the server (generated entries and the bench)', async () => {
+  const { entryCode, serverEntryCode } = await import('../src/vite-plugin.ts');
+  const config = { dimension: '2d' as const, net: { snapshotRate: 60 } };
+  assert.match(entryCode(config, shooter), /createRoomClient\([^\n]*\.\.\.netSettings\(config\)\.client/);
+  assert.match(serverEntryCode(config, shooter), /\.\.\.netSettings\(config\)\.server/);
+
+  const { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const root = mkdtempSync(join(here, '.tmp-netcfg-'));
+  try {
+    cpSync(shooter, root, { recursive: true, filter: (f) => !f.includes('node_modules') && !f.includes('.vibe') });
+    const file = join(root, 'vibe.config.ts');
+    writeFileSync(file, readFileSync(file, 'utf8').replace(/net: \{/, 'net: { snapshotRate: 60, interpolation: { delayMs: 50 },'));
+    const out: string[] = [];
+    await main(['net', 'bench', '--seconds', '4', '--json'], { cwd: root, stdout: (s) => out.push(s), stderr: () => {} });
+    const r = JSON.parse(out.join(''));
+    assert.equal(r.conditions.snapshotEvery, 1, JSON.stringify(r));
+    assert.ok(r.interpDelayMs.mean >= 45 && r.interpDelayMs.mean < 90, `50 ms from the config (plus the adaptive margin), not the 100 ms default; got ${r.interpDelayMs.mean}`);
+    const info: string[] = [];
+    await main(['info', '--json'], { cwd: root, stdout: (s) => info.push(s), stderr: () => {} });
+    assert.deepEqual(JSON.parse(info.join('')).net.interpolation, { ticks: 3, ms: 50 });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

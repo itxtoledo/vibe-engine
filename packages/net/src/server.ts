@@ -4,7 +4,7 @@
  * o servidor chega nesse tick. A cada `snapshotEvery` ticks, todos recebem o
  * estado oficial. Não importa transporte: recebe `Link`s.
  */
-import type { HitClaim, InputValue, NetState, Vec3, World } from '@vibe-engine/core';
+import { NET_DEFAULTS, type HitClaim, type InputValue, type NetState, type Vec3, type World } from '@vibe-engine/core';
 import { diffState, type NetDelta } from './delta.ts';
 import { positions, type Position } from './positions.ts';
 
@@ -93,10 +93,10 @@ export interface NetServer {
 }
 
 export function createNetServer(world: World, opts: NetServerOptions = {}): NetServer {
-  const every = opts.snapshotEvery ?? 3;
+  const every = opts.snapshotEvery ?? NET_DEFAULTS.snapshotEvery;
   const conns: Connection[] = [];
   const stats = { lateInputs: 0, snapshots: 0, full: 0, deltas: 0, hitsAccepted: 0, hitsRejected: 0 };
-  const lag = opts.lagCompensation === false ? null : { maxTicks: opts.lagCompensation?.maxTicks ?? 30, px: opts.lagCompensation?.tolerance?.px ?? 32, m: opts.lagCompensation?.tolerance?.m ?? 1 };
+  const lag = opts.lagCompensation === false ? null : { maxTicks: opts.lagCompensation?.maxTicks ?? NET_DEFAULTS.lagCompensation.maxTicks, px: opts.lagCompensation?.tolerance?.px ?? NET_DEFAULTS.lagCompensation.tolerance.px, m: opts.lagCompensation?.tolerance?.m ?? NET_DEFAULTS.lagCompensation.tolerance.m };
   const trail = new Map<number, Map<string, Position>>(); // tick → posições (o caminho real de cada alvo)
   if (lag) {
     trail.set(world.frame, positions(world));

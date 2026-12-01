@@ -47,7 +47,7 @@ async function connect(world) {
       // Reconexão automática com o token; a sessão (sala + token) fica na aba: um F5 volta para a mesma sala.
       const key = \`vibe:\${config.name ?? 'game'}:session\`;
       const session = { load: () => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } }, save: (s) => s ? sessionStorage.setItem(key, JSON.stringify(s)) : sessionStorage.removeItem(key) };
-      netClient = createRoomClient(world, await connectWebSocket(url, { timeoutMs: 1000 }), { version: NET.version, session, lobbyScene: config.startScene, reconnect: () => connectWebSocket(url, { timeoutMs: 1000 })${hasRooms ? '' : ", autoJoin: { type: 'default' }"} });
+      netClient = createRoomClient(world, await connectWebSocket(url, { timeoutMs: 1000 }), { ...netSettings(config).client, version: NET.version, session, lobbyScene: config.startScene, reconnect: () => connectWebSocket(url, { timeoutMs: 1000 })${hasRooms ? '' : ", autoJoin: { type: 'default' }"} });
       return () => { netClient.tick(); if (netClient.net?.rejected) throw new Error(netClient.net.rejected.message); };
     } catch (err) { last = err; await new Promise((r) => setTimeout(r, 200)); }
   }
@@ -56,7 +56,7 @@ async function connect(world) {
   const url = (ext: string) => `assetUrls(import.meta.glob('/assets/**/*.{${ext}}', { eager: true, query: '?url', import: 'default' }))`;
   return `// Gerado pelo vibe dev/build a partir do vibe.config.ts e de src/ (não editar: não existe em disco).
 import config from '/vibe.config.ts';
-import { assetMetas, assetUrls } from '@vibe-engine/core';
+import { assetMetas, assetUrls, netSettings } from '@vibe-engine/core';
 import { bootGame } from '@vibe-engine/web';
 ${input ? `import input from '${input}';` : 'const input = undefined;'}
 ${physics}
@@ -179,7 +179,7 @@ export function serverEntryCode(config: VibeConfig, root: string): string {
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import config from '/vibe.config.ts';
-import { World } from '@vibe-engine/core';
+import { World, netSettings } from '@vibe-engine/core';
 import { defineRoom } from '@vibe-engine/net';
 import { startRoomServer } from '@vibe-engine/net/node';
 ${config.physics === false ? '' : three ? "import { createPhysics3D } from '@vibe-engine/3d';" : "import { createPhysics2D } from '@vibe-engine/2d';"}
@@ -192,7 +192,7 @@ const arg = (name) => { const i = process.argv.indexOf('--' + name); return i > 
 const port = Number(process.env.PORT ?? arg('port') ?? config.net?.port ?? 8787);
 const host = process.env.HOST ?? arg('host') ?? '0.0.0.0';
 const server = await startRoomServer({
-  rooms, port, host, version: ${version}, tickRate: config.tickRate ?? 60,${config.net?.snapshotEvery ? ` snapshotEvery: ${config.net.snapshotEvery},` : ''}${config.net?.lagCompensation !== undefined ? ` lagCompensation: ${JSON.stringify(config.net.lagCompensation)},` : ''}
+  rooms, port, host, version: ${version}, tickRate: config.tickRate ?? 60, ...netSettings(config).server,
   staticDir: join(dirname(fileURLToPath(import.meta.url)), '..', 'client'),
   createWorld: async (def, params) => {
     const world = new World({ seed: 1, tickRate: config.tickRate ?? 60, scenes, ...(input ? { input } : {}) });

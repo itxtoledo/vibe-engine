@@ -1,5 +1,5 @@
 /** `vibe info`: o que a descoberta achou no projeto (cenas, componentes, eventos, saves, input). */
-import type { Field } from '@vibe-engine/core';
+import { effectiveNet, type Field } from '@vibe-engine/core';
 import { CliError, defineCommand } from './registry.ts';
 import { PROJECT_ERRORS, loadProject } from './project.ts';
 
@@ -16,6 +16,8 @@ export interface InfoOutput {
   events: Array<{ id: string; file: string }>;
   saves: Array<{ id: string; file: string }>;
   resources: Array<{ id: string; file: string }>;
+  /** Rede com os padrões preenchidos (null = single-player). */
+  net: ReturnType<typeof effectiveNet> | null;
 }
 
 export const info = defineCommand<InfoOutput>({
@@ -30,6 +32,7 @@ export const info = defineCommand<InfoOutput>({
     scenes: 'id (file name), file, systems, listeners, next',
     components: 'id, file, fields: name → { kind, default, doc }',
     'events, saves, resources': 'id and file',
+    net: 'multiplayer settings in effect (config + engine defaults): snapshotEvery, snapshotsPerSecond, interpolation { ticks, ms } or false, teleport, targetBuffer, lagCompensation; null when single-player',
   },
   errors: {
     ...PROJECT_ERRORS,
@@ -55,6 +58,7 @@ export const info = defineCommand<InfoOutput>({
       events: ids(p.events),
       saves: ids(p.saves),
       resources: ids(p.resources),
+      net: p.config.net ? effectiveNet(p.config) : null,
     };
   },
 
@@ -68,6 +72,7 @@ export const info = defineCommand<InfoOutput>({
       `events: ${o.events.map((e) => e.id).join(', ') || '-'}`,
       `saves: ${o.saves.map((e) => e.id).join(', ') || '-'}`,
       `resources: ${o.resources.map((e) => e.id).join(', ') || '-'}`,
+      ...(o.net ? [`net: ${o.net.snapshotsPerSecond} snapshots/s · others drawn ${o.net.interpolation ? `${o.net.interpolation.ms} ms` : 'without interpolation'} in the past · input buffer ${o.net.targetBuffer} ticks · lag compensation ${o.net.lagCompensation ? `up to ${o.net.lagCompensation.maxTicks} ticks` : 'off'}`] : []),
     ].join('\n');
   },
 });
