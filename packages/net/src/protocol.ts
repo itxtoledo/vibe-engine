@@ -18,7 +18,8 @@ export type ClientMessage =
   /** `snap`: último snapshot que o cliente tem inteiro (base para a diferença; -1 = mande o estado completo). */
   /** `hits`: o que o jogador viu acertar neste tick (uma lista por consulta com `by`, em ordem) — lag compensation. */
   /** `view`: tick do servidor (fracionário) em que os outros jogadores estavam desenhados (interpolação): a lag compensation volta até ali. */
-  | { t: 'input'; tick: number; values: Record<string, InputValue>; snap?: number; hits?: HitClaim[][]; keyed?: Record<string, HitClaim[]>; view?: number }
+  /** `prev`: os inputs dos ticks anteriores de novo (redundância: no canal sem garantia, um pacote perdido não perde input). */
+  | { t: 'input'; tick: number; values: Record<string, InputValue>; snap?: number; hits?: HitClaim[][]; keyed?: Record<string, HitClaim[]>; view?: number; prev?: InputFrame[] }
   /** Medida de ping: o servidor devolve o mesmo `id` na hora. */
   | { t: 'ping'; id: number };
 
@@ -38,12 +39,21 @@ export type ServerMessage =
   /** `state` completo ou `delta` contra um snapshot que o cliente confirmou. */
   | { t: 'snapshot'; tick: number; ack: number; buffer: number; state?: NetState; delta?: NetDelta; events?: RemoteEvent[] };
 
+/** Um tick de input do cliente (também o que vai repetido em `prev`). */
+export interface InputFrame { tick: number; values: Record<string, InputValue>; hits?: HitClaim[][]; keyed?: Record<string, HitClaim[]>; view?: number }
+
 /** Evento que o servidor simulou desde o snapshot anterior (som e partículas de ações dos outros). */
 export interface RemoteEvent { frame: number; name: string; payload: unknown }
 
-/** Um lado de uma conexão confiável e ordenada (WebSocket, loopback). */
+/**
+ * Um lado de uma conexão (WebSocket, loopback, WebTransport). Por padrão tudo chega, em ordem.
+ * Com `datagrams`, `send(m, { reliable: false })` vai pelo canal sem garantia: pode se perder ou
+ * chegar fora de ordem, mas não segura as mensagens de trás (input e snapshot vão assim).
+ */
 export interface Link {
-  send(message: unknown): void;
+  send(message: unknown, opts?: { reliable?: boolean }): void;
+  /** Tem canal sem garantia (datagramas). Sem isto, `reliable: false` é ignorado (tudo em ordem). */
+  readonly datagrams?: boolean;
   /** Mensagens que chegaram desde a última chamada. */
   receive(): unknown[];
   close(): void;
@@ -53,5 +63,5 @@ export interface Link {
 /** O mesmo link, mas devolvendo primeiro mensagens que já foram lidas (troca de dono no meio do caminho: lobby → sala). */
 export function prefixed(link: Link, first: unknown[]): Link {
   const queue = [...first];
-  return { send: (m) => link.send(m), receive: () => [...queue.splice(0), ...link.receive()], close: () => link.close(), get closed() { return link.closed; } };
+  return { send: (m, o) => link.send(m, o), receive: () => [...queue.splice(0), ...link.receive()], close: () => link.close(), get closed() { return link.closed; }, ...(link.datagrams ? { datagrams: true } : {}) };
 }

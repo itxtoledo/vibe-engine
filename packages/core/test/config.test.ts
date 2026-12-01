@@ -54,6 +54,6 @@ test('net config: every field validated with the field name; netSettings turns i
   assert.equal(netSettings({ net: { snapshotEvery: 4, snapshotRate: 60 } }).server.snapshotEvery, 1, 'snapshotRate wins over snapshotEvery');
 
   const e = effectiveNet({ net: {} });
-  assert.deepEqual(e, { snapshotEvery: NET_DEFAULTS.snapshotEvery, snapshotsPerSecond: 20, interpolation: { ticks: 6, ms: 100, maxMs: 250, extrapolateMs: 100 }, teleport: { px: 48, m: 2 }, targetBuffer: 2, prediction: { skipWhenMatching: true, tolerance: 0.01, remote: 'extrapolate' }, lagCompensation: { mode: 'validate', maxTicks: 30, tolerance: { px: 32, m: 1 } } });
+  assert.deepEqual(e, { snapshotEvery: NET_DEFAULTS.snapshotEvery, snapshotsPerSecond: 20, interpolation: { ticks: 6, ms: 100, maxMs: 250, extrapolateMs: 100 }, teleport: { px: 48, m: 2 }, targetBuffer: 2, inputRedundancy: 3, prediction: { skipWhenMatching: true, tolerance: 0.01, remote: 'extrapolate' }, lagCompensation: { mode: 'validate', maxTicks: 30, tolerance: { px: 32, m: 1 } } });
   assert.equal(effectiveNet({ net: { interpolation: false } }).interpolation, false);
 });

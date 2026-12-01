@@ -7,7 +7,7 @@
  */
 import { NET_DEFAULTS, componentById, type HitClaim, type InputValue, type NetState, type Vec3, type World } from '@vibe-engine/core';
 import { positions } from './positions.ts';
-import { PROTOCOL, type Link, type RemoteEvent, type ServerMessage } from './protocol.ts';
+import { PROTOCOL, type InputFrame, type Link, type RemoteEvent, type ServerMessage } from './protocol.ts';
 import { applyDelta } from './delta.ts';
 
 /** Quanto da correção visual sobra a cada tick. */
@@ -38,6 +38,8 @@ export interface NetClientOptions {
    * `'hold'` assume input neutro (menos coisas "chutadas", como tiros que o outro não deu).
    */
   prediction?: { skipWhenMatching?: boolean; tolerance?: number; remote?: 'extrapolate' | 'hold' };
+  /** Inputs anteriores repetidos em cada mensagem, no canal sem garantia (padrão 3 com `link.datagrams`, 0 sem). */
+  inputRedundancy?: number;
   /** Relógio em ms para o ping e os intervalos entre snapshots (padrão `performance.now`; testes passam o relógio virtual). */
   now?: () => number;
 }
@@ -120,6 +122,9 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   let lastSnapTick = -1;
   let minSnapGap = Infinity;
   let writesSeen = world.externalWrites; // estado mudado fora de tick desde a última sincronização: não dá para pular
+  const redundancy = link.datagrams ? opts.inputRedundancy ?? NET_DEFAULTS.inputRedundancy : 0;
+  const sent: InputFrame[] = [];
+  let eventsThrough = -1; // eventos de ticks antes deste já foram entregues (snapshots podem repetir ou chegar fora de ordem)
   const step = () => {
     calls = { frame: -1, n: 0 };
     world.step(1);
@@ -136,7 +141,12 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     const keyed = keyedClaims.get(tick);
     // `view`: tick (fracionário) em que os outros estão desenhados; vai sempre (o servidor volta no tempo até ele no modo rewind).
     const view = renderAt >= 0 && delay ? { view: Math.round(renderAt * 100) / 100 } : {};
-    link.send({ t: 'input', tick, values, snap: snapAck, ...view, ...(hits?.length ? { hits } : {}), ...(keyed ? { keyed } : {}) });
+    const frame: InputFrame = { tick, values, ...view, ...(hits?.length ? { hits } : {}), ...(keyed ? { keyed } : {}) };
+    // Canal sem garantia: o input vai sem segurar nada e repete os últimos ticks (um pacote perdido não perde o tiro).
+    const prev = redundancy ? sent.slice(-redundancy) : [];
+    link.send({ t: 'input', ...frame, snap: snapAck, ...(prev.length ? { prev } : {}) }, { reliable: false });
+    // Na repetição vai só o que o servidor precisa: o tick, os valores e, se houve tiro, o que o jogador viu.
+    if (redundancy) { sent.push(hits?.length || keyed ? frame : { tick, values }); if (sent.length > redundancy) sent.shift(); }
   };
 
   // Interpolação das entidades dos outros jogadores: a posição desenhada é a do servidor no tick
@@ -309,7 +319,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   return {
     tick() {
       if (rejected) return;
-      if (ticks++ % 60 === 0) link.send({ t: 'ping', id: now() }); // ~1 por segundo
+      if (ticks++ % 60 === 0) link.send({ t: 'ping', id: now() }, { reliable: false }); // ~1 por segundo
       for (const raw of link.receive()) {
         const m = raw as ServerMessage;
         if (m.t === 'pong') {
@@ -325,7 +335,8 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
           lastSnapAt = at;
           while (gaps.length && gaps[0]![0] < at - 2000) gaps.shift();
           stats.gapMs = Math.round(Math.max(0, ...gaps.filter(([w]) => w >= at - 1000).map(([, g]) => g)));
-          pendingEvents.push(...(m.events ?? [])); // de todo snapshot, mesmo os que vamos pular
+          // De todo snapshot, mesmo os que vamos pular; sem repetir os já entregues (no canal sem garantia o servidor reenvia desde o último confirmado).
+          if (m.tick > eventsThrough) { pendingEvents.push(...(m.events ?? []).filter((e) => e.frame >= eventsThrough)); eventsThrough = m.tick; }
           // Estado inteiro: veio completo ou é a base confirmada + a diferença.
           let state = m.state;
           if (!state && m.delta) {

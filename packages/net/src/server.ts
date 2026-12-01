@@ -10,7 +10,7 @@ import { positions, type Position } from './positions.ts';
 
 /** Quantos ticks de snapshots o servidor guarda como base de diferença (~2 s a 60 Hz). */
 const HISTORY_TICKS = 120;
-import { PROTOCOL, prefixed, type ClientMessage, type Link, type ServerMessage } from './protocol.ts';
+import { PROTOCOL, prefixed, type ClientMessage, type Link, type RemoteEvent, type ServerMessage } from './protocol.ts';
 import { NetPlayerAway, NetPlayerBack, NetPlayerJoined, NetPlayerLeft } from './events.ts';
 
 export interface NetServerOptions {
@@ -205,9 +205,14 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
       } else if (m.t === 'ping' && typeof m.id === 'number') {
         send(c, { t: 'pong', id: m.id, late: c.late });
       } else if (m.t === 'input' && c.player && Number.isInteger(m.tick)) {
-        c.queue.push({ tick: m.tick, values: m.values, snap: typeof m.snap === 'number' ? m.snap : -1, ...(finite(m.view) && (m.view as number) >= 0 ? { view: m.view as number } : {}), ...(validHits(m.hits) ? { hits: m.hits } : {}), ...(validKeyed(m.keyed) ? { keyed: m.keyed } : {}) });
-        if (typeof m.snap === 'number') c.snap = m.snap;
-        c.latest = Math.max(c.latest, m.tick);
+        // `prev`: repetição dos ticks anteriores (canal sem garantia). Tick já aplicado ou já na fila é ignorado.
+        for (const f of [...(Array.isArray(m.prev) ? m.prev.slice(0, 8) : []), m]) {
+          if (!f || !Number.isInteger(f.tick) || typeof f.values !== 'object' || f.values === null) continue;
+          if (f.tick <= c.ack || c.queue.some((q) => q.tick === f.tick)) continue;
+          c.queue.push({ tick: f.tick, values: f.values, snap: typeof m.snap === 'number' ? m.snap : -1, ...(finite(f.view) && (f.view as number) >= 0 ? { view: f.view as number } : {}), ...(validHits(f.hits) ? { hits: f.hits } : {}), ...(validKeyed(f.keyed) ? { keyed: f.keyed } : {}) });
+          c.latest = Math.max(c.latest, f.tick);
+        }
+        if (typeof m.snap === 'number') c.snap = m.snap < 0 ? -1 : Math.max(c.snap, m.snap); // -1: o cliente perdeu a base e pede o estado completo
       }
     }
   }
@@ -264,9 +269,18 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
       if (world.frame % every === 0) {
         const state = world.netState();
         // Eventos do intervalo (menos os internos da física e dos resources): o cliente toca o som do tiro dos outros.
-        const events = world.observe({ entityIds: [], sinceFrame: lastSnapshot }).events
+        const eventsSince = (since: number) => world.observe({ entityIds: [], sinceFrame: since }).events
           .filter((e) => !e.name.startsWith('physics.') && e.name !== 'resource.op')
           .map(({ frame, name, payload }) => ({ frame, name, payload }));
+        const events = eventsSince(lastSnapshot);
+        // Canal sem garantia: o snapshot pode se perder, então vão os eventos desde o último que o cliente confirmou (ele descarta repetidos).
+        const sinceAck = new Map<number, RemoteEvent[]>();
+        const eventsFor = (c: Connection) => {
+          if (!c.link.datagrams || c.snap < 0) return events;
+          const since = Math.max(c.snap, world.frame - HISTORY_TICKS);
+          if (!sinceAck.has(since)) sinceAck.set(since, eventsSince(since));
+          return sinceAck.get(since)!;
+        };
         lastSnapshot = world.frame;
         stats.snapshots++;
         history.set(world.frame, state);
@@ -276,10 +290,11 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
         for (const c of conns) {
           if (!c.player) continue;
           const base = history.get(c.snap);
-          const head = { t: 'snapshot' as const, tick: world.frame, ack: c.ack, buffer: c.latest - world.frame, events };
-          if (!base || c.snap >= world.frame) { send(c, { ...head, state }); stats.full++; continue; }
+          const head = { t: 'snapshot' as const, tick: world.frame, ack: c.ack, buffer: c.latest - world.frame, events: eventsFor(c) };
+          const unreliable = { reliable: false }; // perdido, o próximo vem contra a última base confirmada
+          if (!base || c.snap >= world.frame) { c.link.send({ ...head, state }, unreliable); stats.full++; continue; }
           if (!deltas.has(c.snap)) deltas.set(c.snap, diffState(c.snap, base, state));
-          send(c, { ...head, delta: deltas.get(c.snap)! });
+          c.link.send({ ...head, delta: deltas.get(c.snap)! }, unreliable);
           stats.deltas++;
         }
       }

@@ -2,10 +2,11 @@
  * Rede em memória para testes e agentes: latência, jitter e perda com seed, num
  * relógio virtual (o teste avança o tempo).
  *
- * - `mode: 'reliable'` (padrão, como WebSocket/TCP): uma mensagem perdida é
- *   retransmitida depois de ~RTT + 200 ms, e as que vêm atrás esperam por ela
- *   (entrega em ordem). É o "tranco" que o TCP dá quando a rede perde pacote.
- * - `mode: 'unreliable'` (como UDP/WebTransport datagram): a mensagem perdida some.
+ * - `mode: 'reliable'` (padrão, como WebSocket/TCP): só o canal em ordem. Uma mensagem
+ *   perdida é retransmitida depois de ~RTT + 200 ms e as que vêm atrás esperam por ela.
+ * - `mode: 'unreliable'` (como WebTransport/WebRTC): o link tem também o canal sem garantia
+ *   (`datagrams`). `send(m, { reliable: false })` perdida some e pode chegar fora de ordem;
+ *   `send(m)` continua no canal em ordem.
  */
 import { createRandom } from '@vibe-engine/core';
 import type { Link } from './protocol.ts';
@@ -27,7 +28,7 @@ export interface LinkConditions {
   jitterMs?: number;
   /** Porcentagem de mensagens perdidas (0–100), em cada sentido. */
   lossPercent?: number;
-  /** O que acontece com a perdida: `reliable` atrasa (retransmissão, segura as de trás); `unreliable` descarta. */
+  /** `reliable`: só canal em ordem (a perdida atrasa e segura as de trás). `unreliable`: também datagramas (a perdida some). */
   mode?: 'reliable' | 'unreliable';
   seed?: number;
 }
@@ -42,11 +43,12 @@ export function createLoopback(clock: NetClock, conditions: LinkConditions = {})
   const latency = conditions.latencyMs ?? 0;
   const loss = (conditions.lossPercent ?? 0) / 100;
   let closed = false;
+  const datagrams = conditions.mode === 'unreliable';
   const pipe = (dir: 'up' | 'down') => {
     const queue: Array<{ at: number; data: string }> = [];
-    let last = 0;
+    let last = 0; // o canal em ordem não entrega nada antes da anterior
     return {
-      push(message: unknown) {
+      push(message: unknown, reliable: boolean) {
         if (closed) return;
         const data = JSON.stringify(message); // passa pelo fio: nada de referência compartilhada
         stats.messages++;
@@ -55,12 +57,12 @@ export function createLoopback(clock: NetClock, conditions: LinkConditions = {})
         let at = clock.now + latency + random.float() * (conditions.jitterMs ?? 0);
         if (loss > 0 && random.float() < loss) {
           stats.lost++;
-          if (conditions.mode === 'unreliable') return;
+          if (!reliable) return; // datagrama perdido: some
           at += 2 * latency + RETRANSMIT_MS; // retransmitida; em ordem, as de trás esperam por ela
         }
-        if (conditions.mode === 'unreliable') { queue.push({ at, data }); queue.sort((a, b) => a.at - b.at); return; }
-        last = Math.max(last, at);
-        queue.push({ at: last, data });
+        if (reliable) { last = Math.max(last, at); at = last; }
+        queue.push({ at, data });
+        queue.sort((a, b) => a.at - b.at);
       },
       pull(): unknown[] {
         const out: unknown[] = [];
@@ -72,10 +74,11 @@ export function createLoopback(clock: NetClock, conditions: LinkConditions = {})
   const up = pipe('up');
   const down = pipe('down');
   const side = (send: ReturnType<typeof pipe>, recv: ReturnType<typeof pipe>): Link => ({
-    send: (m) => send.push(m),
+    send: (m, o) => send.push(m, !(datagrams && o?.reliable === false)),
     receive: () => recv.pull(),
     close: () => { closed = true; },
     get closed() { return closed; },
+    ...(datagrams ? { datagrams: true } : {}),
   });
   return { client: side(up, down), server: side(down, up), stats };
 }

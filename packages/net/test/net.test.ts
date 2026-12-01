@@ -193,11 +193,11 @@ test('effects: a remote player\'s shot reaches the other client\'s sound/particl
   assert.deepEqual(heard.b, expected, 'the other player hears every remote shot once (they only exist in past frames after a snapshot)');
 });
 
-test('loopback loss: reliable resends the lost message late and holds the ones behind it (TCP); unreliable drops it (UDP)', async () => {
+test('loopback loss: reliable resends the lost message late and holds the ones behind it (TCP); datagrams (reliable: false) are dropped (UDP)', async () => {
   const run = (mode: 'reliable' | 'unreliable') => {
     const clock = createClock();
     const net = createLoopback(clock, { latencyMs: 50, lossPercent: 30, mode, seed: 3 });
-    for (let i = 0; i < 20; i++) net.client.send(i);
+    for (let i = 0; i < 20; i++) net.client.send(i, { reliable: mode === 'reliable' });
     const arrivals: Array<{ at: number; v: number }> = [];
     for (let t = 0; t <= 2000; t += 10) { clock.advance(10); for (const v of net.server.receive()) arrivals.push({ at: clock.now, v: v as number }); }
     return { arrivals, lost: net.stats.lost };
@@ -229,4 +229,19 @@ test('prediction: skipWhenMatching re-simulates only when the prediction was wro
   assert.ok(on.stats.skipped > on.stats.snapshots / 2, `most snapshots matched (${on.stats.skipped} of ${on.stats.snapshots})`);
   assert.ok(on.stats.resimTicks < off.stats.resimTicks / 3, `re-simulated ${on.stats.resimTicks} vs ${off.stats.resimTicks} ticks`);
   assert.ok(Math.abs(on.x - off.x) < 0.01, 'same result');
+});
+
+test('datagrams: with 30% of inputs and snapshots lost, presses still arrive (input redundancy) and the client still converges', async () => {
+  for (const [redundancy, expected] of [[3, 5], [0, -1]] as const) {
+    const r = await room({ latencyMs: 40, jitterMs: 5, lossPercent: 30, mode: 'unreliable' });
+    const a = await r.join({ inputRedundancy: redundancy });
+    r.run(60);
+    for (let i = 0; i < 5; i++) { a.client.input.press('fire'); r.run(20); }
+    r.run(60);
+    const shots = r.serverWorld.entity('avatar-p1').read(Avatar).shots;
+    if (expected > 0) {
+      assert.equal(shots, expected, 'every press reached the server');
+      assert.equal(a.world.entity('avatar-p1').read(Avatar).shots, expected, 'and the client agrees');
+    } else assert.ok(shots < 5, `without redundancy some presses are lost (${shots} of 5)`);
+  }
 });

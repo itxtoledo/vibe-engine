@@ -274,6 +274,25 @@ Com `hold`, a previsão dos outros quase nunca bate com o servidor, então quase
 - **Template shooter:** passou para `rewind` (lutadores e armas têm `NetOwner`).
 - **Input redundante:** fica para a fase do transporte sem garantia, onde input se perde. No WebSocket ele nunca se perde.
 
+**Parte 20 (canal sem garantia, pronto para WebTransport/WebRTC):**
+- **`Link`:** ganhou `datagrams` e `send(m, { reliable: false })`. Com `datagrams`, input, snapshot e ping vão pelo canal que pode perder e chegar fora de ordem, sem segurar os de trás. Lobby, `join`, `hello` e `leave` continuam em ordem. O WebSocket não tem `datagrams`, então nada muda nele.
+- **Snapshot perdido:** o próximo vem como diferença contra a última base que o cliente confirmou (já era assim). Os eventos (som do tiro dos outros) vão desde o último snapshot confirmado, e o cliente descarta os repetidos. Um snapshot perdido não perde som.
+- **Input perdido:** cada mensagem repete os últimos `net.input.redundancy` ticks (padrão 3). Nos ticks antigos vai só tick e valores, mais o que o jogador viu se houve tiro. O servidor ignora tick já aplicado ou já na fila.
+- **Loopback:** `createLoopback({ mode: 'unreliable' })` dá um link com os dois canais. O `vibe net bench --mode unreliable` mede.
+- **Medido** (template shooter, 57±20 ms, 30 s):
+
+| perda | transporte | outros no passado (média / máx) | tranco dos outros (máx / p99) | seu tranco (máx / p99) | correções | sobe / desce |
+|---|---|---|---|---|---|---|
+| 0% | WebSocket (TCP) | 100 / 100 ms | 12,3 / 2,2 px | 14,7 / 6,1 px | 20 | 9,6 / 28,7 KB/s |
+| 2% | WebSocket (TCP) | 102 / 150 ms | 17,9 / 3,3 px | 28,3 / 8,4 px | 90 | 9,5 / 29,4 KB/s |
+| 2% | datagramas | 100 / 100 ms | 12,3 / 2,2 px | 14,7 / 6,1 px | 31 | 34,7 / 33,1 KB/s |
+| 5% | WebSocket (TCP) | 138 / 250 ms | 29,3 / 3,7 px | 54,1 / 14,4 px | 131 | 9,6 / 30,8 KB/s |
+| 5% | datagramas | 102 / 133 ms | 12,3 / 2,3 px | 14,7 / 6,1 px | 28 | 32,3 / 33,3 KB/s |
+
+Com datagramas, 5% de perda fica igual a rede sem perda. O preço é o upload (~3×), por causa da redundância do input.
+
+**Falta:** o transporte de verdade, um `Link` WebTransport (HTTP/3) ou WebRTC no browser e no servidor Node. Precisa de uma biblioteca de servidor (dependência externa), de domínio com HTTPS e de porta UDP aberta.
+
 ## Código ilustrativo
 
 ```ts

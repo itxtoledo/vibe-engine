@@ -55,3 +55,13 @@ test('net settings from vibe.config.ts reach the client and the server (generate
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('net bench --mode unreliable: with datagrams, 5% loss feels like no loss (no stall, no extra past, no extra jerk)', async () => {
+  const clean = await bench('--mode', 'unreliable', '--latency', '57', '--jitter', '20');
+  const lossy = await bench('--mode', 'unreliable', '--latency', '57', '--jitter', '20', '--loss', '5');
+  const tcp = await bench('--latency', '57', '--jitter', '20', '--loss', '5');
+  assert.ok(lossy.json.lost > 0);
+  assert.ok(lossy.json.interpDelayMs.mean <= clean.json.interpDelayMs.mean * 1.1, `past: ${clean.json.interpDelayMs.mean} → ${lossy.json.interpDelayMs.mean} ms`);
+  assert.ok(lossy.json.own.maxJerk <= clean.json.own.maxJerk * 1.2, `own jerk ${clean.json.own.maxJerk} → ${lossy.json.own.maxJerk}`);
+  assert.ok(tcp.json.own.maxJerk > lossy.json.own.maxJerk, `TCP with the same loss jerks more (${tcp.json.own.maxJerk} vs ${lossy.json.own.maxJerk})`);
+});
