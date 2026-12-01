@@ -4,6 +4,8 @@ import { Cell, Game } from '../components/ttt.component.ts';
 import { turnOf, winningLine, type Mark } from '../rules/ttt.ts';
 
 export const CELL = 140;
+/** Tamanho da marca. O `Label2D` ancora o texto pela base (feito para nomes acima da cabeça), com a caixa de 1,2 × o tamanho: para centrar na casa o deslocamento é +0,6 × o tamanho. */
+export const MARK = 96;
 const LIGHT = '#d9d5c7';
 const DARK = '#a9a493';
 const WIN = '#b6c7ab';
