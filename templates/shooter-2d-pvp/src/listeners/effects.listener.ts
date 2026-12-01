@@ -1,8 +1,9 @@
 import { defineListener, type World } from '@vibe-engine/core';
-import { CameraShake, ParticleBurst, Transform2D } from '@vibe-engine/2d';
+import { CameraShake, ParticleBurst, shownPosition } from '@vibe-engine/2d';
 import { BulletImpact, FighterHit, FighterJumped, FighterKilled, FighterLanded, FighterRespawned, KnifeSwung, RifleFired, ShotFired, WeaponSwapped } from '../events/combat.events.ts';
 
-const pos = (world: World, id: string) => (world.exists(id) ? world.entity(id).read(Transform2D) : null);
+/** Onde o jogador vê a entidade (interpolada/suavizada): a faísca sai de onde está o desenho, não a simulação. */
+const pos = (world: World, id: string) => shownPosition(world, id);
 /** Tremor só para quem está envolvido: o seu tiro, você levando ou dando dano. */
 const mine = (world: World, ...ids: string[]) => ids.some((id) => id === `fighter-${world.localPlayer}` || id === `gun-${world.localPlayer}` || id === world.localPlayer);
 

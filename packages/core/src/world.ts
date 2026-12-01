@@ -182,6 +182,11 @@ export class World {
    * com `by` do jogador local (raycast/overlap) usam a posição da tela: posição + este deslocamento.
    */
   readonly visualOffsets = new Map<EntityId, { x: number; y: number; z: number }>();
+  /**
+   * Só visual: entidades que o renderer não desenha agora (a simulação continua). O cliente de rede
+   * esconde aqui a bala prevista de outro jogador enquanto ela ainda não existe no momento interpolado.
+   */
+  readonly visualHidden = new Set<EntityId>();
   /** Lag compensation: o cliente/servidor de rede pluga aqui (ver `hits.ts`). Sem rede, null. */
   hitAuthority: HitAuthority | null = null;
   readonly dt: number;

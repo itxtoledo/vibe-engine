@@ -18,14 +18,15 @@ export type HitQuery<H extends HitClaim> = (overrides: ReadonlyMap<string, Vec3>
 
 /** Plugado pelo cliente/servidor de rede em `world.hitAuthority`. */
 export interface HitAuthority {
-  resolve<H extends HitClaim>(world: World, player: string, query: HitQuery<H>): H[];
+  /** `key`: identifica a consulta entre ticks e mensagens (ex.: o id da bala); sem chave, vale a ordem das consultas no tick. */
+  resolve<H extends HitClaim>(world: World, player: string, query: HitQuery<H>, key?: string): H[];
 }
 
 const NONE: ReadonlyMap<string, Vec3> = new Map();
 
 /** Roda a consulta pela autoridade da rede (se houver e a consulta tiver `by`) ou direto. */
-export function resolveHits<H extends HitClaim>(world: World, by: string | undefined, query: HitQuery<H>): H[] {
-  return by && world.hitAuthority ? world.hitAuthority.resolve(world, by, query) : query(NONE);
+export function resolveHits<H extends HitClaim>(world: World, by: string | undefined, query: HitQuery<H>, key?: string): H[] {
+  return by && world.hitAuthority ? world.hitAuthority.resolve(world, by, query, key) : query(NONE);
 }
 
 /**

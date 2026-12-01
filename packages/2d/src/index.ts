@@ -7,5 +7,5 @@ export { tilemapFromGrid, edges, autotile, cellCenter, standingY } from './grid.
 export type { TileChooser, EdgeSet } from './grid.ts';
 export { ParticleBurst, ParticleEmitter2D, PARTICLE_PRESETS, particleConfig, spawnParticles, stepParticles } from './particles.ts';
 export type { ParticleConfig, ParticleOverrides, Particle } from './particles.ts';
-export { raycast, overlap } from './query.ts';
+export { raycast, overlap, shownPosition } from './query.ts';
 export type { Raycast2DOptions, RayHit2D, Overlap2DOptions, OverlapHit2D } from './query.ts';

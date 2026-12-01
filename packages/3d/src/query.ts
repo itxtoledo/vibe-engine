@@ -15,6 +15,8 @@ interface QueryBase {
   filter?: (e: EntityRef) => boolean;
   /** Jogador que fez a ação: no multiplayer, liga a lag compensation. */
   by?: string;
+  /** Com `by`: nome estável da consulta (ex.: o id da bala, que varre o caminho a cada tick). Projéteis devem passar. */
+  key?: string;
 }
 
 export interface Raycast3DOptions extends QueryBase { from: Vec3; dir: Vec3; /** m */ range: number }
@@ -176,7 +178,7 @@ export function raycast3D(world: World, opts: Raycast3DOptions): RayHit3D | null
     const wall = rayGrid(world, opts.from, d, best?.distance ?? opts.range);
     if (wall && (!best || wall.t < best.distance)) best = { entity: wall.id, at: { ...world.entity(wall.id).read(Transform3D).position }, point: add(opts.from, mul(d, wall.t)), distance: wall.t, normal: wall.n };
     return best ? [best] : [];
-  });
+  }, opts.key);
   return hits[0] ?? null;
 }
 
@@ -222,5 +224,5 @@ export function overlap3D(world: World, opts: Overlap3DOptions): OverlapHit3D[] 
       out.push({ entity: t.id, at: t.at, point, distance });
     }
     return out.sort((a, b) => a.distance - b.distance);
-  });
+  }, opts.key);
 }

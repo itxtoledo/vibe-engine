@@ -36,6 +36,12 @@ export interface NetServerOptions {
 const MAX_HIT_QUERIES = 16;
 const MAX_HITS_PER_QUERY = 32;
 const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+const validClaim = (h: any) => h && typeof h.entity === 'string' && h.at && finite(h.at.x) && finite(h.at.y) && finite(h.at.z);
+function validKeyed(v: unknown): v is Record<string, HitClaim[]> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const entries = Object.entries(v);
+  return entries.length <= 64 && entries.every(([k, q]) => k.length <= 64 && Array.isArray(q) && q.length <= MAX_HITS_PER_QUERY && q.every(validClaim));
+}
 function validHits(v: unknown): v is HitClaim[][] {
   return Array.isArray(v) && v.length <= MAX_HIT_QUERIES && v.every((q) => Array.isArray(q) && q.length <= MAX_HITS_PER_QUERY
     && q.every((h) => h && typeof h.entity === 'string' && h.at && finite(h.at.x) && finite(h.at.y) && finite(h.at.z)));
@@ -58,7 +64,9 @@ interface Connection {
   link: Link;
   player: string | null;
   profile: Record<string, unknown>;
-  queue: Array<{ tick: number; values: Record<string, InputValue>; snap: number; view?: number; hits?: HitClaim[][] }>;
+  queue: Array<{ tick: number; values: Record<string, InputValue>; snap: number; view?: number; hits?: HitClaim[][]; keyed?: Record<string, HitClaim[]> }>;
+  /** Acertos com nome (projéteis) dos inputs aplicados neste tick. */
+  keyed: Record<string, HitClaim[]>;
   /** Acertos que o jogador viu nos inputs aplicados neste tick (consumidos em ordem pelas consultas com `by`). */
   claims: HitClaim[][];
   /** Janela do que ele via: do snapshot que tinha até o tick do input. */
@@ -93,9 +101,9 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
   if (lag) {
     trail.set(world.frame, positions(world));
     world.hitAuthority = {
-      resolve(w, by, query) {
+      resolve(w, by, query, key) {
         const c = conns.find((x) => x.player === by);
-        const claim = c?.claims.shift();
+        const claim = key !== undefined ? c?.keyed[key] : c?.claims.shift();
         if (!c || !claim) return query(new Map());
         const overrides = new Map<string, Vec3>();
         const from = Math.max(c.view.from - 1, w.frame - lag.maxTicks);
@@ -169,7 +177,7 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
       } else if (m.t === 'ping' && typeof m.id === 'number') {
         send(c, { t: 'pong', id: m.id, late: c.late });
       } else if (m.t === 'input' && c.player && Number.isInteger(m.tick)) {
-        c.queue.push({ tick: m.tick, values: m.values, snap: typeof m.snap === 'number' ? m.snap : -1, ...(Number.isInteger(m.view) ? { view: m.view } : {}), ...(validHits(m.hits) ? { hits: m.hits } : {}) });
+        c.queue.push({ tick: m.tick, values: m.values, snap: typeof m.snap === 'number' ? m.snap : -1, ...(Number.isInteger(m.view) ? { view: m.view } : {}), ...(validHits(m.hits) ? { hits: m.hits } : {}), ...(validKeyed(m.keyed) ? { keyed: m.keyed } : {}) });
         if (typeof m.snap === 'number') c.snap = m.snap;
         c.latest = Math.max(c.latest, m.tick);
       }
@@ -191,6 +199,7 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
     }
     c.ack = Math.max(c.ack, due.at(-1)!.tick);
     c.claims = due.flatMap((q) => q.hits ?? []);
+    c.keyed = Object.assign({}, ...due.map((q) => q.keyed ?? {}));
     // O que o jogador via: o snapshot mais novo que tinha, ou o tick em que desenhava os outros (interpolação, no passado).
     const snaps = due.map((q) => (q.view !== undefined && q.view >= 0 ? Math.min(q.view, q.snap >= 0 ? q.snap : q.view) : q.snap)).filter((x) => x >= 0);
     c.view = { from: snaps.length ? Math.min(...snaps) : due.at(-1)!.tick, to: due.at(-1)!.tick };
@@ -198,7 +207,7 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
 
   return {
     connect(link, profile = {}) {
-      conns.push({ link, player: null, profile, queue: [], ack: -1, latest: -1, snap: -1, late: 0, claims: [], view: { from: 0, to: 0 } });
+      conns.push({ link, player: null, profile, queue: [], ack: -1, latest: -1, snap: -1, late: 0, claims: [], keyed: {}, view: { from: 0, to: 0 } });
     },
     tick() {
       for (const c of [...conns]) {
@@ -217,7 +226,7 @@ export function createNetServer(world: World, opts: NetServerOptions = {}): NetS
       for (const [p, until] of [...away]) if (world.frame >= until) { away.delete(p); tokens.delete(p); profiles.delete(p); world.inject(NetPlayerLeft, { player: p }); }
       for (const c of conns) if (c.player) apply(c);
       world.step(1);
-      for (const c of conns) c.claims = []; // o que não foi usado neste tick não vale para o próximo
+      for (const c of conns) { c.claims = []; c.keyed = {}; } // o que não foi usado neste tick não vale para o próximo
       if (lag) {
         trail.set(world.frame, positions(world));
         for (const f of trail.keys()) if (f < world.frame - lag.maxTicks - 2) trail.delete(f);

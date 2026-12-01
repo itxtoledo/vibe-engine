@@ -1,42 +1,15 @@
 import { defineSystem } from '@vibe-engine/core';
-import { RigidBody2D, Sprite, Tilemap, Transform2D, TriggerEnter, pairWith } from '@vibe-engine/2d';
+import { RigidBody2D, Sprite, Transform2D } from '@vibe-engine/2d';
 import { Fighter } from '../components/fighter.component.ts';
-import { Arena, Bullet } from '../components/gun.component.ts';
-import { BulletImpact, FighterRespawned, MatchOver } from '../events/combat.events.ts';
-import { hurt, kill } from '../rules/damage.ts';
+import { Arena } from '../components/gun.component.ts';
+import { FighterRespawned, MatchOver } from '../events/combat.events.ts';
+import { kill } from '../rules/damage.ts';
 
 const SPAWN_SHIELD = 90;
-
-/** Bala × lutador (dano, knockback, morte, placar), bala × cenário. Autoritativo no servidor; o cliente prevê e é corrigido. */
-export const Combat = defineSystem('combat.hits', {
-  stage: 'postPhysics',
-  reads: [TriggerEnter],
-  update({ world, events, emit }) {
-    for (const hit of events.read(TriggerEnter)) {
-      const shot = pairWith(world, hit, Bullet);
-      if (!shot) continue;
-      const [bullet, target] = shot;
-      if (!world.exists(bullet.id) || !world.exists(target.id)) continue;
-      const b = bullet.read(Bullet);
-      if (target.has(Tilemap)) {
-        const at = bullet.read(Transform2D);
-        emit(BulletImpact, { x: at.x, y: at.y });
-        world.despawn(bullet.id);
-        continue;
-      }
-      if (!target.has(Fighter)) continue;
-      const f = target.read(Fighter);
-      if (f.owner === b.owner || f.respawn > 0) continue; // a própria bala e quem já morreu
-      hurt(world, target, b.owner, b.damage, bullet.read(RigidBody2D).velocity.x, emit);
-      world.despawn(bullet.id);
-    }
-  },
-});
 
 /** Cair do mapa mata (crédito para quem acertou por último); morto renasce depois de 2 s com escudo. */
 export const Respawn = defineSystem('fighter.respawn', {
   stage: 'postPhysics',
-  after: ['combat.hits'],
   query: [Fighter, Transform2D, RigidBody2D, Sprite],
   update({ entities, world, emit }) {
     const arena = world.entity('arena').read(Arena);

@@ -5,7 +5,7 @@
  * re-simula os ticks que o servidor ainda não viu com o input que guardou. Os
  * outros jogadores seguem o último input conhecido até o próximo snapshot.
  */
-import type { HitClaim, InputValue, NetState, Vec3, World } from '@vibe-engine/core';
+import { componentById, type HitClaim, type InputValue, type NetState, type Vec3, type World } from '@vibe-engine/core';
 import { positions } from './positions.ts';
 import { PROTOCOL, type Link, type RemoteEvent, type ServerMessage } from './protocol.ts';
 import { applyDelta } from './delta.ts';
@@ -46,7 +46,7 @@ export interface NetClient {
    * intervalo entre snapshots no último segundo; `stalls`: intervalos acima de 150 ms (a rede segurou pacotes).
    * `lateInputs`: inputs deste jogador que chegaram tarde no servidor.
    */
-  readonly stats: { snapshots: number; resimTicks: number; lead: number; buffer: number; corrections: number; adjustments: number; rtt: number; jitter: number; gapMs: number; stalls: number; lateInputs: number };
+  readonly stats: { snapshots: number; resimTicks: number; lead: number; buffer: number; corrections: number; adjustments: number; rtt: number; jitter: number; gapMs: number; stalls: number; lateInputs: number; ownCorrections: number; interpDelay: number };
 }
 
 export function createNetClient(world: World, link: Link, opts: NetClientOptions = {}): NetClient {
@@ -60,7 +60,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   const pendingEvents: RemoteEvent[] = [];
   const history = new Map<number, Record<string, InputValue>>();
   const pending: Array<[string, InputValue | 'press']> = [];
-  const stats = { snapshots: 0, resimTicks: 0, lead: 0, buffer: 0, corrections: 0, adjustments: 0, rtt: 0, jitter: 0, gapMs: 0, stalls: 0, lateInputs: 0 };
+  const stats = { snapshots: 0, resimTicks: 0, lead: 0, buffer: 0, corrections: 0, adjustments: 0, rtt: 0, jitter: 0, gapMs: 0, stalls: 0, lateInputs: 0, ownCorrections: 0, interpDelay: 0 };
   const now = opts.now ?? (() => performance.now());
   let ticks = 0;
   let lastSnapAt = -1;
@@ -75,11 +75,20 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   // Lag compensation: o que o jogador local acertou em cada tick (por consulta, em ordem) vai junto do input.
   // Na re-simulação, a mesma consulta repete o que ele viu (os alvos onde estavam na tela dele).
   const claims = new Map<number, HitClaim[][]>();
+  const keyedClaims = new Map<number, Record<string, HitClaim[]>>();
   let resimulating = false;
   let calls = { frame: -1, n: 0 };
   world.hitAuthority = {
-    resolve(w, by, query) {
+    resolve(w, by, query, key) {
       if (by !== player) return query(new Map());
+      if (key !== undefined) {
+        // Consulta com nome (projétil): o que o jogador viu vai por chave; só acertos viajam.
+        const byKey = keyedClaims.get(w.frame) ?? {};
+        if (resimulating) return query(new Map((byKey[key] ?? []).map((c): [string, Vec3] => [c.entity, c.at])));
+        const hits = query(new Map());
+        if (hits.length) { byKey[key] = hits.map((h) => ({ entity: h.entity, at: { x: h.at.x, y: h.at.y, z: h.at.z } })); keyedClaims.set(w.frame, byKey); }
+        return hits;
+      }
       if (calls.frame !== w.frame) calls = { frame: w.frame, n: 0 };
       const i = calls.n++;
       const list = claims.get(w.frame) ?? [];
@@ -99,15 +108,16 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     const values = world.input.sampled(player!);
     history.set(tick, values);
     const hits = claims.get(tick);
-    link.send({ t: 'input', tick, values, snap: snapAck, ...(hits?.length ? { hits, ...(renderTick >= 0 && delay ? { view: Math.floor(renderTick) } : {}) } : {}) });
+    const keyed = keyedClaims.get(tick);
+    const view = renderAt >= 0 && delay ? { view: Math.floor(renderAt) } : {};
+    link.send({ t: 'input', tick, values, snap: snapAck, ...(hits?.length ? { hits, ...view } : {}), ...(keyed ? { keyed, ...view } : {}) });
   };
 
   // Interpolação das entidades dos outros jogadores: a posição desenhada é a do servidor no tick
-  // `renderTick` (entre dois snapshots), aplicada como deslocamento visual sobre a simulação prevista.
+  // `renderAt` (entre dois snapshots), aplicada como deslocamento visual sobre a simulação prevista.
   // Assim a mira (raycast/overlap com `by`) e os rótulos usam o que a tela mostra, sem tocar no estado.
   const delay = opts.interpolationTicks ?? 6;
-  let renderTick = -1;
-  const statePositions = new Map<number, Map<string, { x: number; y: number; z: number; owner: string }>>();
+    const statePositions = new Map<number, Map<string, { x: number; y: number; z: number; owner: string }>>();
   const posOf = (tick: number) => {
     let m = statePositions.get(tick);
     if (m) return m;
@@ -124,20 +134,32 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     return m;
   };
   const interpolated = new Set<string>();
+  let renderAt = -1; // tick do servidor desenhado (fracionário)
+  let delayNow = delay; // cresce na hora quando a rede segura pacotes; diminui devagar
+  let calmSince = 0;
+  const NetOwnerDef = () => componentById('NetOwner');
   const interpolate = () => {
     interpolated.clear();
-    if (!delay || !player) return;
+    if (!delay || !player) { world.visualHidden.clear(); return; }
     const ticks = [...states.keys()].sort((a, b) => a - b);
     const newest = ticks.at(-1);
     if (newest === undefined) return;
-    const target = newest - delay;
-    // O relógio de desenho anda 1 tick por tick; se escorregar muito (pico, aba dormindo), volta ao alvo.
-    renderTick = renderTick < 0 || Math.abs(renderTick + 1 - target) > delay ? target : Math.min(renderTick + 1, newest);
+    // Atraso adaptativo: cobre o maior intervalo entre snapshots do último segundo (+2 ticks de folga).
+    const need = Math.max(delay, Math.ceil(stats.gapMs / (1000 / world.tickRate)) + 2);
+    if (need > delayNow) { delayNow = need; calmSince = 0; }
+    else if (need < delayNow && ++calmSince > world.tickRate) { delayNow--; calmSince = 0; }
+    stats.interpDelay = delayNow;
+    const target = newest - delayNow;
+    // Relógio de desenho: anda 1 tick por tick e acelera/freia até 10% para seguir o alvo (sem pulos).
+    // Só salta se estiver muito longe (entrada, aba dormindo).
+    if (renderAt < 0 || Math.abs(target - renderAt) > delayNow * 3) renderAt = target;
+    else renderAt += 1 + Math.max(-0.1, Math.min(0.1, (target - renderAt) * 0.05));
+    renderAt = Math.min(renderAt, newest);
     let a = ticks[0]!, b: number | undefined;
-    for (const t of ticks) { if (t <= renderTick) a = t; else { b = t; break; } }
-    if (a > renderTick) return;
+    for (const t of ticks) { if (t <= renderAt) a = t; else { b = t; break; } }
+    if (a > renderAt) return;
     const pa = posOf(a), pb = b !== undefined ? posOf(b) : null;
-    const k = b !== undefined ? (renderTick - a) / (b - a) : 0;
+    const k = b !== undefined ? (renderAt - a) / (b - a) : 0;
     const now = positions(world);
     for (const [id, p] of pa) {
       if (p.owner === player) continue;
@@ -150,7 +172,18 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
       world.visualOffsets.set(id, { x: at.x - cur.x, y: at.y - cur.y, z: at.z - cur.z });
       interpolated.add(id);
     }
+    // Entidade de outro jogador que a previsão já criou mas que ainda não existe no momento desenhado
+    // (a bala que ele "vai" atirar): fica escondida até aparecer no passado, saindo do cano que você vê.
+    world.visualHidden.clear();
+    const def = NetOwnerDef();
+    if (!def) return;
+    for (const e of world.query(def)) {
+      const owner = (e.read(def) as { player: string }).player;
+      if (owner !== player && !pa.has(e.id)) { world.visualHidden.add(e.id); interpolated.add(e.id); }
+    }
   };
+
+  const ownedBy = (id: string) => { const def = componentById('NetOwner'); return def && world.exists(id) && world.entity(id).has(def) ? (world.entity(id).read(def) as { player: string }).player : null; };
 
   // Posições antes e depois da reconciliação: a diferença vira deslocamento visual que some em ~0,1 s.
   const smooth = (before: ReturnType<typeof positions>) => {
@@ -164,6 +197,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
       const o = world.visualOffsets.get(id) ?? { x: 0, y: 0, z: 0 };
       world.visualOffsets.set(id, { x: o.x + d.x, y: o.y + d.y, z: o.z + d.z });
       stats.corrections++;
+      if (ownedBy(id) === player) stats.ownCorrections++; // suas entidades (NetOwner): a previsão errou (ex.: levou tiro e knockback)
     }
   };
 
@@ -172,7 +206,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     const before = positions(world);
     const live = world.input.live(player!); // teclas apertadas desde o último tick: não podem se perder na re-simulação
     world.restoreNetState(snap.state, { keepLiveInput: [player!] });
-    for (const t of [...history.keys()]) if (t < snap.tick - 1) { history.delete(t); claims.delete(t); } // o servidor já tem esses
+    for (const t of [...history.keys()]) if (t < snap.tick - 1) { history.delete(t); claims.delete(t); keyedClaims.delete(t); } // o servidor já tem esses
     resimulating = true;
     try {
       for (let t = snap.tick; t < now; t++) {

@@ -24,10 +24,15 @@ export const Gun = defineComponent('Gun', {
 /** Traço do tiro do rifle (só visual, some em poucos ticks). */
 export const Tracer = defineComponent('Tracer', { ttl: t.int({ default: 8, min: 0 }) });
 
+/**
+ * Bala: anda em linha reta e, a cada tick, varre o caminho com `raycast` (`by` = dono, `key` = id da bala).
+ * Assim o acerto é julgado contra o que o atirador via (lag compensation de projétil), não contra a física.
+ */
 export const Bullet = defineComponent('Bullet', {
   owner: t.string(),
   ttl: t.int({ default: 70, min: 0 }),
   damage: t.int({ default: 1, min: 1 }),
+  velocity: t.vec2({ doc: 'px/s' }),
 });
 
 /** A partida (entidade `arena`): tamanho, regras da sala e estado. */

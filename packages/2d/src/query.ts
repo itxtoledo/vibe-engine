@@ -17,6 +17,8 @@ interface QueryBase {
   filter?: (e: EntityRef) => boolean;
   /** Jogador que fez a ação: no multiplayer, liga a lag compensation (vale o que ele viu, dentro de limites). */
   by?: string;
+  /** Com `by`: nome estável da consulta (ex.: o id da bala, que varre o caminho a cada tick). Projéteis devem passar. */
+  key?: string;
 }
 
 export interface Raycast2DOptions extends QueryBase {
@@ -174,7 +176,7 @@ export function raycast(world: World, opts: Raycast2DOptions): RayHit2D | null {
       best = { entity: wall.id, at: { x: tr.x, y: tr.y, z: 0 }, point: { x: opts.from.x + d.x * wall.t, y: opts.from.y + d.y * wall.t }, distance: wall.t, normal: wall.n };
     }
     return best ? [best] : [];
-  });
+  }, opts.key);
   return hits[0] ?? null;
 }
 
@@ -224,5 +226,16 @@ export function overlap(world: World, opts: Overlap2DOptions): OverlapHit2D[] {
       out.push({ entity: t.id, at: t.at, point, distance });
     }
     return out.sort((a, b) => a.distance - b.distance);
-  });
+  }, opts.key);
+}
+
+/**
+ * Onde a entidade aparece na tela deste cliente: posição + deslocamento visual (correção suave ou
+ * interpolação de outro jogador). Para efeitos (faísca, som) saírem de onde o jogador está vendo.
+ */
+export function shownPosition(world: World, id: string): V2 | null {
+  if (!world.exists(id) || !world.entity(id).has(Transform2D)) return null;
+  const t = world.entity(id).read(Transform2D);
+  const o = world.visualOffsets.get(id);
+  return { x: t.x + (o?.x ?? 0), y: t.y + (o?.y ?? 0) };
 }

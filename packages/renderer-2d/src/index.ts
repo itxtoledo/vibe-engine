@@ -166,7 +166,7 @@ export async function createRenderer2D(opts: Renderer2DOptions): Promise<Rendere
     for (const e of world.query(Transform2D, Label2D)) {
       const l = e.read(Label2D);
       const alpha = e.has(Sprite) ? e.read(Sprite).alpha : 1;
-      if (!e.visible || !l.text || alpha <= 0) continue;
+      if (!e.visible || world.visualHidden.has(e.id) || !l.text || alpha <= 0) continue;
       const p = at(e.id, e.read(Transform2D));
       labels.draw(e.id, l, scene.position.x + (p.x + l.offset.x) * scene.scale.x, scene.position.y + (p.y + l.offset.y) * scene.scale.y, l.owner !== '' && l.owner === world.localPlayer, alpha);
     }
@@ -279,7 +279,7 @@ export async function createRenderer2D(opts: Renderer2DOptions): Promise<Rendere
         v.scale.set(tr.scaleX * (s.flipX ? -1 : 1), tr.scaleY);
         v.alpha = s.alpha;
         v.zIndex = s.layer;
-        v.visible = e.visible;
+        v.visible = e.visible && !world.visualHidden.has(e.id);
         const ss = e.has(SpriteShader) ? e.read(SpriteShader) : null;
         let fx = spriteFx.get(e.id);
         if (fx && (!ss || fx.shader !== ss.shader || fx.view !== v)) { if (fx.view === v) v.filters = null; fx.filter.destroy(); spriteFx.delete(e.id); fx = undefined; }

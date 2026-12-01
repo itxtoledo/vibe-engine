@@ -1,9 +1,9 @@
 import { defineSystem, type EntityRef } from '@vibe-engine/core';
-import { Collider2D, Grounded, RigidBody2D, Sprite, Transform2D, overlap, raycast } from '@vibe-engine/2d';
+import { Grounded, RigidBody2D, Sprite, Transform2D, overlap, raycast } from '@vibe-engine/2d';
 import { NetOwner } from '@vibe-engine/net';
 import { Fighter } from '../components/fighter.component.ts';
 import { Arena, Bullet, Gun, Tracer } from '../components/gun.component.ts';
-import { KnifeSwung, RifleFired, ShotFired, WeaponSwapped } from '../events/combat.events.ts';
+import { BulletImpact, KnifeSwung, RifleFired, ShotFired, WeaponSwapped } from '../events/combat.events.ts';
 import { hurt } from '../rules/damage.ts';
 
 const NEXT_WEAPON = { pistol: 'rifle', rifle: 'pistol' } as const;
@@ -96,9 +96,7 @@ export const GunControl = defineSystem('gun.control', {
       world.spawn(id, [
         Transform2D(muzzle),
         Sprite({ asset: 'sprites/bullet', layer: 4 }),
-        RigidBody2D({ type: 'kinematic', velocity: { x: dir.x * gun.bulletSpeed, y: dir.y * gun.bulletSpeed } }),
-        Collider2D.circle({ radius: 2, trigger: true }),
-        Bullet({ owner: gun.owner }),
+        Bullet({ owner: gun.owner, velocity: { x: dir.x * gun.bulletSpeed, y: dir.y * gun.bulletSpeed } }),
         NetOwner({ player: gun.owner }), // a bala dos outros sai do cano que você vê (no passado)
       ]);
       emit(ShotFired, { gun: g.id, bullet: id, dir: { x: dir.x, y: dir.y } });
@@ -106,10 +104,26 @@ export const GunControl = defineSystem('gun.control', {
   },
 });
 
-export const BulletLifetime = defineSystem('gun.bullet-lifetime', {
-  query: [Bullet],
-  update({ entities, world }) {
-    for (const e of entities) if (--e.write(Bullet).ttl <= 0) world.despawn(e.id);
+/**
+ * Balas: a cada tick varrem o trecho que vão andar com `raycast` (`by` = dono, `key` = id da bala).
+ * Parede para a bala; lutador vivo (que não é o dono) leva o dano. No multiplayer o acerto vale contra
+ * onde o atirador via o alvo (interpolado, no passado), confirmado pelo servidor dentro dos limites.
+ */
+export const BulletFlight = defineSystem('gun.bullets', {
+  after: ['gun.control'],
+  query: [Bullet, Transform2D],
+  update({ entities, world, emit, time }) {
+    for (const e of entities) {
+      const b = e.write(Bullet);
+      if (--b.ttl <= 0) { world.despawn(e.id); continue; }
+      const t = e.write(Transform2D);
+      const step = Math.hypot(b.velocity.x, b.velocity.y) * time.dt;
+      const hit = raycast(world, { from: { x: t.x, y: t.y }, dir: b.velocity, range: step, by: b.owner, key: e.id, ignore: [`fighter-${b.owner}`], filter: (x) => !x.has(Fighter) || alive(x) });
+      if (!hit) { t.x += b.velocity.x * time.dt; t.y += b.velocity.y * time.dt; continue; }
+      world.despawn(e.id);
+      if (world.entity(hit.entity).has(Fighter)) hurt(world, world.entity(hit.entity), b.owner, b.damage, b.velocity.x, emit);
+      else emit(BulletImpact, { x: hit.point.x, y: hit.point.y });
+    }
   },
 });
 

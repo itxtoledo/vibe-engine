@@ -10,6 +10,6 @@ export function netDebugLines(stats: NetClient['stats'] | null | undefined, play
     `snapshots: maior intervalo ${ms(stats.gapMs)} · travadas ${stats.stalls}`,
     `inputs atrasados no servidor ${stats.lateInputs}`,
     `à frente ${stats.lead} ticks · fila ${stats.buffer} · ajustes ${stats.adjustments}`,
-    `correções ${stats.corrections}`,
+    `correções ${stats.corrections} (suas ${stats.ownCorrections}) · outros desenhados ${ms(stats.interpDelay * 1000 / 60)} atrás`,
   ];
 }

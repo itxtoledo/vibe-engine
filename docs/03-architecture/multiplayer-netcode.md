@@ -177,6 +177,23 @@ Pacote `@vibe-engine/net` (shared: sem DOM, sem Node), perfil `realtime-authorit
 - **Preço:** você vê os outros ~100 ms no passado. A lag compensation cobre os tiros instantâneos. Bala simulada no servidor que acerta você chega na tela um pouco depois do dano.
 - **`NetClientOptions.interpolationTicks`:** `0` desliga.
 
+**Parte 13 (sem bala do nada, sem teletransporte, tiro de projétil compensado):** no playtest com bots, apareceram balas do nada, travadas e teletransportes do inimigo, e o knockback demorava. O que mudou:
+- **Bala dos outros só aparece quando existe no momento desenhado.**
+  - A previsão criava a bala de outro jogador antes do tiro que você vê (e às vezes uma bala que o servidor nunca disparou).
+  - Agora, entidade de outro jogador (`NetOwner`) que ainda não existe no snapshot interpolado fica em `world.visualHidden`. É só visual: os renderers e os rótulos pulam essas entidades.
+  - Repro com jitter: antes 10 de 16 balas nasciam longe da arma vista; agora 0. Elas aparecem a menos de 40 px do cano (o cano mais um intervalo de snapshot de voo).
+- **Relógio de desenho suave e atraso adaptativo.**
+  - O `renderAt` anda 1 tick por tick e acelera ou freia até 10% para seguir o alvo, sem saltos. Só salta se estiver mais de 3× o atraso fora (entrada ou aba dormindo).
+  - O atraso cresce na hora para cobrir o maior intervalo entre snapshots do último segundo (+2 ticks) e diminui 1 tick por segundo de calma. `stats.interpDelay` mostra o atraso atual.
+  - Com jitter de 150 ms, os teletransportes do outro jogador caíram de 3 para 0.
+- **Lag compensation de projétil.**
+  - `raycast`/`overlap` aceitam `key` (nome estável da consulta, ex.: o id da bala). O cliente manda só os acertos, por chave (`keyed` no input), e o servidor procura pela chave em vez da ordem.
+  - No template, a bala virou um raio que varre o próprio trecho a cada tick com `by` = dono e `key` = id. O acerto é julgado contra onde o atirador via o alvo (interpolado) e é confirmado pelo servidor contra o caminho real.
+  - Saiu a colisão por trigger da física para balas.
+- **Efeitos onde está o desenho:** `shownPosition(world, id)` (2d) = posição + deslocamento visual. As faíscas e o som do acerto saem de onde o jogador vê o alvo, no instante em que a bala toca.
+- **F3:** `correções N (suas M)`, em que M conta só as suas entidades. É a previsão errando quando você leva tiro, porque o knockback é do servidor. Também mostra quanto atrás os outros estão desenhados.
+- **Limite:** a reação do inimigo (knockback, morte) chega com o atraso da interpolação (~RTT/2 + intervalo de snapshot + atraso), como em todo shooter com servidor autoritativo. O feedback do acerto é imediato.
+
 ## Código ilustrativo
 
 ```ts

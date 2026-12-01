@@ -244,3 +244,44 @@ test('interpolation: the other player slides smoothly on my screen (no correctio
   assert.ok(worst < 2.6, `biggest on-screen step of the other fighter ${worst.toFixed(2)} px/tick (walk speed ≈ 2.2; extrapolation gave ~6.5)`);
   assert.equal(me.client.stats.corrections, 0, 'remote fighters are drawn from server positions, never corrected');
 });
+
+test('interpolation under heavy jitter: no teleports of the other fighter; their bullets only show once they exist in the past you are seeing, leaving the gun you see', async () => {
+  const clock = createClock();
+  const sw = await openScene(root, { scene: 'arena' });
+  const server = createNetServer(sw);
+  const cs: Array<{ world: World; client: NetClient }> = [];
+  for (const seed of [1, 2]) {
+    const net = createLoopback(clock, { latencyMs: 45, jitterMs: 150, seed });
+    server.connect(net.server);
+    const world = await openScene(root, { scene: 'arena' });
+    cs.push({ world, client: createNetClient(world, net.client) });
+  }
+  const tick = () => { clock.advance(1000 / 60); server.tick(); for (const c of cs) c.client.tick(); };
+  for (let i = 0; i < 200; i++) tick();
+  const [me, bot] = cs as [typeof cs[0], typeof cs[0]];
+  const shown = (id: string) => { const t = me.world.entity(id).read(Transform2D); const o = me.world.visualOffsets.get(id); return { x: t.x + (o?.x ?? 0), y: t.y + (o?.y ?? 0) }; };
+  let prev: { x: number; y: number } | null = null;
+  let worst = 0;
+  let farBullets = 0;
+  const seen = new Set<string>();
+  for (let i = 0; i < 900; i++) {
+    if (i % 37 === 0) bot.client.input.set('move', [1, -1, 0][Math.floor(i / 37) % 3]!);
+    if (i % 50 === 0) bot.client.input.press('jump');
+    bot.client.input.set('aim', [i % 200 < 100 ? -1 : 1, 0]);
+    bot.client.input.set('fire', i % 90 < 10);
+    tick();
+    const p = shown('fighter-p2');
+    if (prev) worst = Math.max(worst, Math.hypot(p.x - prev.x, p.y - prev.y));
+    prev = p;
+    for (const e of me.world.query()) {
+      if (!e.id.startsWith('bullet-p2-') || seen.has(e.id) || me.world.visualHidden.has(e.id)) continue;
+      seen.add(e.id);
+      const b = shown(e.id), g = shown('gun-p2');
+      // Cano (10 px) + até um intervalo de snapshot de voo (~17 px) + braço da arma: aparece a menos de 40 px.
+      if (Math.hypot(b.x - g.x, b.y - g.y) > 40) farBullets++;
+    }
+  }
+  assert.ok(worst < 12, `biggest on-screen step of the other fighter ${worst.toFixed(1)} px (a teleport is > 12)`);
+  assert.ok(seen.size > 0, 'the other player\'s bullets do show up');
+  assert.equal(farBullets, 0, 'no bullet pops up away from the gun you see');
+});

@@ -1,6 +1,6 @@
 {
   "name": "@vibe-engine/cli",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "vibe CLI: create, dev, run --headless, test, check, build and serve vibe-engine games",
   "license": "MIT OR Apache-2.0",
   "repository": {

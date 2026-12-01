@@ -278,7 +278,7 @@ export async function createRenderer3D(opts: Renderer3DOptions): Promise<Rendere
         v.node.position.copyFrom(p.p);
         v.node.rotationQuaternion!.copyFrom(p.r);
         v.node.scaling.set(tr.scale.x, tr.scale.y, tr.scale.z);
-        v.node.setEnabled(e.visible);
+        v.node.setEnabled(e.visible && !world.visualHidden.has(e.id));
         const fx = meshFx.get(e.id);
         if (fx && custom) fx.uniforms = custom.uniforms;
         // Animator: troca de clipe com transição (blending do Babylon).
@@ -428,7 +428,7 @@ export async function createRenderer3D(opts: Renderer3DOptions): Promise<Rendere
       const viewport = camera.viewport.toGlobal(opts.width, opts.height);
       for (const e of world.query(Transform3D, Label3D)) {
         const l = e.read(Label3D);
-        if (!e.visible || !l.text) continue;
+        if (!e.visible || world.visualHidden.has(e.id) || !l.text) continue;
         const p = at(world, e.id, e.read(Transform3D), alpha).p.add(new Vector3(l.offset.x, l.offset.y, l.offset.z));
         const s = Vector3.Project(p, Matrix.Identity(), scene.getTransformMatrix(), viewport);
         if (s.z < 0 || s.z > 1) continue;
