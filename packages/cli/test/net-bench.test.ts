@@ -13,7 +13,7 @@ async function bench(...argv: string[]) {
   return { code, json: JSON.parse(out.join('\n')) };
 }
 
-test('net bench: measures what players feel; same seed, same match; TCP loss shows up as others drawn further in the past', async () => {
+test('net bench: measures what players feel; same seed, same match; with TCP loss others stay ~100 ms in the past (stalls are extrapolated, not waited for)', async () => {
   const a = await bench();
   assert.equal(a.code, 0, JSON.stringify(a.json));
   assert.equal(a.json.scene, 'arena');
@@ -25,7 +25,9 @@ test('net bench: measures what players feel; same seed, same match; TCP loss sho
   assert.deepEqual([b.json.corrections, b.json.remote.maxStep, b.json.bytesPerSecond], [a.json.corrections, a.json.remote.maxStep, a.json.bytesPerSecond], 'deterministic (virtual clock, seeded network and input)');
   const lossy = await bench('--loss', '3', '--jitter', '20');
   assert.ok(lossy.json.lost > 0 && lossy.json.stalls > 0);
-  assert.ok(lossy.json.interpDelayMs.mean > a.json.interpDelayMs.mean * 1.5, `TCP loss pushes the interpolation back (${a.json.interpDelayMs.mean} → ${lossy.json.interpDelayMs.mean} ms)`);
+  // Antes (máximo dos intervalos, sem teto) a perda levava os outros para ~390 ms no passado.
+  assert.ok(lossy.json.interpDelayMs.mean <= a.json.interpDelayMs.mean * 1.2, `TCP loss does not push others into the past (${a.json.interpDelayMs.mean} → ${lossy.json.interpDelayMs.mean} ms)`);
+  assert.ok(lossy.json.interpDelayMs.max <= 250, 'never past the 250 ms cap');
   assert.equal((await bench('--mode', 'tcp')).json.error.code, 'usage');
 });
 
@@ -48,7 +50,7 @@ test('net settings from vibe.config.ts reach the client and the server (generate
     assert.ok(r.interpDelayMs.mean >= 45 && r.interpDelayMs.mean < 90, `50 ms from the config (plus the adaptive margin), not the 100 ms default; got ${r.interpDelayMs.mean}`);
     const info: string[] = [];
     await main(['info', '--json'], { cwd: root, stdout: (s) => info.push(s), stderr: () => {} });
-    assert.deepEqual(JSON.parse(info.join('')).net.interpolation, { ticks: 3, ms: 50 });
+    assert.deepEqual(JSON.parse(info.join('')).net.interpolation, { ticks: 3, ms: 50, maxMs: 250, extrapolateMs: 100 });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

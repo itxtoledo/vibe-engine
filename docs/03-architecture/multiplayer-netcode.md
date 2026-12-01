@@ -230,6 +230,23 @@ Com perda no TCP, os outros passam a ser desenhados ~4× mais no passado. A inte
 - **Padrões e valores em vigor:** os padrões estão em `NET_DEFAULTS`, lido pelo cliente e pelo servidor. `effectiveNet(config)` mostra o que vale de fato (`vibe info`).
 - **Comportamento:** nenhum padrão mudou.
 
+**Parte 17 (perda de pacote não atrasa mais os outros; snapshotRate medido):**
+- **Atraso adaptativo:** segue o **p90** dos intervalos entre snapshots dos últimos 2 s (+1 tick), entre o atraso base e o teto `maxMs` (padrão 250 ms). Antes seguia o **maior** intervalo do último segundo, sem teto. A retransmissão rara do TCP deixa de empurrar todos para o passado.
+- **Buraco na rede (extrapolação):** os outros seguem a linha dos dois últimos snapshots por até `extrapolateMs` (padrão 100) e depois param.
+- **Volta da extrapolação:** quando o snapshot atrasado chega, a diferença entre o caminho chutado e o real some em ~5 ticks, em vez de saltar.
+- **Atraso base:** sem `delayMs`, são 2 intervalos de snapshot, e acompanha o `snapshotRate`.
+- **Novas opções:** `interpolation: { delayMs, maxMs, extrapolateMs }`. `stats.extrapolating` diz se está extrapolando agora.
+- **Medido** (template shooter, 57±20 ms, 2% de perda TCP, 20 s): outros no passado, média de **387 → 100 ms**; tranco máximo 12 → 15 px (p99 2,7 → 3,5). O "atrasado e mole" vira, no máximo, um tranquinho ocasional.
+- **Taxa de snapshots** (mesma rede, atraso base = 2 intervalos):
+
+| snapshots/s | outros no passado | banda (desce, por jogador) | tranco com 2% de perda (máx / p99) |
+|---|---|---|---|
+| 20 (padrão) | 100 ms | 30 KB/s | 15 / 3,5 px |
+| 30 | 76 ms | 44 KB/s | 18 / 4,1 px |
+| 60 | 58 ms | 86 KB/s | 28 / 5,9 px |
+
+O padrão continua 20 Hz: mais snapshots aproximam os outros do presente, mas custam banda e, no TCP com perda, tremem mais. Jogo de reação rápida em rede boa pode usar `snapshotRate: 30` ou 60. O transporte sem garantia (fase 6) deve mudar essa conta.
+
 ## Código ilustrativo
 
 ```ts

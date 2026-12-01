@@ -48,8 +48,13 @@ export interface NetConfig {
   snapshotRate?: number;
   /** O mesmo em ticks entre snapshots (antigo; `snapshotRate` vence). */
   snapshotEvery?: number;
-  /** Quanto no passado as entidades dos outros jogadores (`NetOwner`) são desenhadas. `false` = sem interpolação (seguem a previsão). */
-  interpolation?: { delayMs?: number } | false;
+  /**
+   * Quanto no passado as entidades dos outros jogadores (`NetOwner`) são desenhadas. `false` = sem interpolação (seguem a previsão).
+   * - `delayMs`: atraso base (padrão: 2 intervalos de snapshot, 100 ms a 20 Hz). Cresce sozinho com o jitter da rede, até `maxMs`.
+   * - `maxMs`: teto do atraso (padrão 250). Rede pior que isso extrapola em vez de atrasar mais.
+   * - `extrapolateMs`: sem snapshot novo, quanto tempo os outros seguem a última direção antes de parar (padrão 100; 0 = param na hora).
+   */
+  interpolation?: { delayMs?: number; maxMs?: number; extrapolateMs?: number } | false;
   /** Correção do servidor maior que `teleport` (px no 2D, m no 3D) salta em vez de deslizar (respawn). Padrão 48 px / 2 m. */
   smoothing?: { teleport?: { px?: number; m?: number } };
   /** Ticks de input que o cliente tenta manter na fila do servidor (padrão 2). Mais = aguenta mais jitter, responde um pouco depois. */
@@ -62,6 +67,8 @@ export interface NetConfig {
 export const NET_DEFAULTS = {
   snapshotEvery: 3,
   interpolationTicks: 6,
+  interpolationMaxTicks: 15,
+  extrapolateTicks: 6,
   targetBuffer: 2,
   teleport: { px: 48, m: 2 },
   lagCompensation: { maxTicks: 30, tolerance: { px: 32, m: 1 } },
@@ -80,7 +87,12 @@ export function effectiveNet(config: Pick<VibeConfig, 'net' | 'tickRate'>) {
   return {
     snapshotEvery: every,
     snapshotsPerSecond: Math.round((tickRate / every) * 100) / 100,
-    interpolation: interp === 0 ? false as const : { ticks: interp, ms: Math.round((interp * 1000) / tickRate) },
+    interpolation: interp === 0 ? false as const : {
+      ticks: interp,
+      ms: Math.round((interp * 1000) / tickRate),
+      maxMs: Math.round((Math.max(interp, client.interpolationMaxTicks ?? NET_DEFAULTS.interpolationMaxTicks) * 1000) / tickRate),
+      extrapolateMs: Math.round(((client.extrapolateTicks ?? NET_DEFAULTS.extrapolateTicks) * 1000) / tickRate),
+    },
     teleport: { ...NET_DEFAULTS.teleport, ...client.smoothMax },
     targetBuffer: client.targetBuffer ?? NET_DEFAULTS.targetBuffer,
     lagCompensation: lag,
@@ -103,7 +115,8 @@ export function netConfigProblem(net: unknown): string | null {
   if (n.snapshotRate !== undefined && !(typeof n.snapshotRate === 'number' && n.snapshotRate > 0)) return `net.snapshotRate: expected snapshots per second > 0, got ${JSON.stringify(n.snapshotRate)}`;
   if (!int(n.snapshotEvery, 1)) return `net.snapshotEvery: expected an integer ≥ 1, got ${JSON.stringify(n.snapshotEvery)}`;
   const i = n.interpolation;
-  if (i !== undefined && i !== false && !(obj(i, ['delayMs']) && pos((i as { delayMs?: unknown }).delayMs))) return `net.interpolation: expected false or { delayMs?: number ≥ 0 }, got ${JSON.stringify(i)}`;
+  if (i !== undefined && i !== false && !(obj(i, ['delayMs', 'maxMs', 'extrapolateMs']) && (['delayMs', 'maxMs', 'extrapolateMs'] as const).every((k) => pos((i as Record<string, unknown>)[k]))))
+    return `net.interpolation: expected false or { delayMs?, maxMs?, extrapolateMs? } (ms ≥ 0), got ${JSON.stringify(i)}`;
   const tol = (v: unknown) => v === undefined || (obj(v, ['px', 'm']) && pos((v as { px?: unknown }).px) && pos((v as { m?: unknown }).m));
   const sm = n.smoothing;
   if (sm !== undefined && !(obj(sm, ['teleport']) && tol((sm as { teleport?: unknown }).teleport))) return `net.smoothing: expected { teleport?: { px?: number ≥ 0, m?: number ≥ 0 } }, got ${JSON.stringify(sm)}`;
@@ -121,7 +134,7 @@ export function netConfigProblem(net: unknown): string | null {
  * no padrão da engine. Uma função para os dois lados, para nunca divergirem.
  */
 export function netSettings(config: Pick<VibeConfig, 'net' | 'tickRate'>): {
-  client: { interpolationTicks?: number; smoothMax?: { px?: number; m?: number }; targetBuffer?: number };
+  client: { interpolationTicks?: number; interpolationMaxTicks?: number; extrapolateTicks?: number; smoothMax?: { px?: number; m?: number }; targetBuffer?: number };
   server: { snapshotEvery?: number; lagCompensation?: NonNullable<NetConfig['lagCompensation']> };
 } {
   const net = config.net ?? {};
@@ -132,7 +145,13 @@ export function netSettings(config: Pick<VibeConfig, 'net' | 'tickRate'>): {
   if (every !== undefined) server.snapshotEvery = every;
   if (net.lagCompensation !== undefined) server.lagCompensation = net.lagCompensation;
   if (net.interpolation === false) client.interpolationTicks = 0;
-  else if (net.interpolation?.delayMs !== undefined) client.interpolationTicks = Math.round(net.interpolation.delayMs / tickMs);
+  else {
+    // Sem delayMs, o atraso base são 2 intervalos de snapshot: acompanha o snapshotRate do jogo.
+    if (net.interpolation?.delayMs !== undefined) client.interpolationTicks = Math.round(net.interpolation.delayMs / tickMs);
+    else if (every !== undefined) client.interpolationTicks = 2 * every;
+    if (net.interpolation?.maxMs !== undefined) client.interpolationMaxTicks = Math.round(net.interpolation.maxMs / tickMs);
+    if (net.interpolation?.extrapolateMs !== undefined) client.extrapolateTicks = Math.round(net.interpolation.extrapolateMs / tickMs);
+  }
   if (net.smoothing?.teleport) client.smoothMax = net.smoothing.teleport;
   if (net.input?.targetBuffer !== undefined) client.targetBuffer = net.input.targetBuffer;
   return { client, server };

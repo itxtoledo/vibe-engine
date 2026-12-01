@@ -44,11 +44,13 @@ test('net config: every field validated with the field name; netSettings turns i
   assert.deepEqual(netSettings({ net: {} }), { client: {}, server: {} }, 'nothing set: engine defaults everywhere');
   const s = netSettings({ tickRate: 60, net: { snapshotRate: 30, interpolation: { delayMs: 50 }, smoothing: { teleport: { px: 64 } }, input: { targetBuffer: 3 }, lagCompensation: false } });
   assert.deepEqual(s, { client: { interpolationTicks: 3, smoothMax: { px: 64 }, targetBuffer: 3 }, server: { snapshotEvery: 2, lagCompensation: false } });
+  assert.equal(netSettings({ net: { snapshotRate: 30 } }).client.interpolationTicks, 4, 'no delayMs: two snapshot intervals, following the snapshot rate');
+  assert.deepEqual(netSettings({ net: { interpolation: { maxMs: 200, extrapolateMs: 50 } } }).client, { interpolationMaxTicks: 12, extrapolateTicks: 3 });
   assert.equal(netSettings({ net: { interpolation: false } }).client.interpolationTicks, 0);
   assert.equal(netSettings({ tickRate: 30, net: { snapshotRate: 30 } }).server.snapshotEvery, 1, 'rate in Hz, converted with the tick rate');
   assert.equal(netSettings({ net: { snapshotEvery: 4, snapshotRate: 60 } }).server.snapshotEvery, 1, 'snapshotRate wins over snapshotEvery');
 
   const e = effectiveNet({ net: {} });
-  assert.deepEqual(e, { snapshotEvery: NET_DEFAULTS.snapshotEvery, snapshotsPerSecond: 20, interpolation: { ticks: 6, ms: 100 }, teleport: { px: 48, m: 2 }, targetBuffer: 2, lagCompensation: { maxTicks: 30, tolerance: { px: 32, m: 1 } } });
+  assert.deepEqual(e, { snapshotEvery: NET_DEFAULTS.snapshotEvery, snapshotsPerSecond: 20, interpolation: { ticks: 6, ms: 100, maxMs: 250, extrapolateMs: 100 }, teleport: { px: 48, m: 2 }, targetBuffer: 2, lagCompensation: { maxTicks: 30, tolerance: { px: 32, m: 1 } } });
   assert.equal(effectiveNet({ net: { interpolation: false } }).interpolation, false);
 });

@@ -26,6 +26,10 @@ export interface NetClientOptions {
    * entre snapshots reais. Padrão 6 (100 ms a 60 Hz, dois intervalos de snapshot). 0 desliga.
    */
   interpolationTicks?: number;
+  /** Teto do atraso adaptativo (ticks). Padrão 15 (250 ms a 60 Hz): rede pior que isso extrapola em vez de atrasar mais. */
+  interpolationMaxTicks?: number;
+  /** Sem snapshot novo, quantos ticks os outros seguem a última direção antes de parar. Padrão 6 (100 ms). 0 = param na hora. */
+  extrapolateTicks?: number;
   /** Relógio em ms para o ping e os intervalos entre snapshots (padrão `performance.now`; testes passam o relógio virtual). */
   now?: () => number;
 }
@@ -46,7 +50,7 @@ export interface NetClient {
    * intervalo entre snapshots no último segundo; `stalls`: intervalos acima de 150 ms (a rede segurou pacotes).
    * `lateInputs`: inputs deste jogador que chegaram tarde no servidor.
    */
-  readonly stats: { snapshots: number; resimTicks: number; lead: number; buffer: number; corrections: number; adjustments: number; rtt: number; jitter: number; gapMs: number; stalls: number; lateInputs: number; ownCorrections: number; interpDelay: number };
+  readonly stats: { snapshots: number; resimTicks: number; lead: number; buffer: number; corrections: number; adjustments: number; rtt: number; jitter: number; gapMs: number; stalls: number; lateInputs: number; ownCorrections: number; interpDelay: number; extrapolating: number };
 }
 
 export function createNetClient(world: World, link: Link, opts: NetClientOptions = {}): NetClient {
@@ -60,11 +64,11 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   const pendingEvents: RemoteEvent[] = [];
   const history = new Map<number, Record<string, InputValue>>();
   const pending: Array<[string, InputValue | 'press']> = [];
-  const stats = { snapshots: 0, resimTicks: 0, lead: 0, buffer: 0, corrections: 0, adjustments: 0, rtt: 0, jitter: 0, gapMs: 0, stalls: 0, lateInputs: 0, ownCorrections: 0, interpDelay: 0 };
+  const stats = { snapshots: 0, resimTicks: 0, lead: 0, buffer: 0, corrections: 0, adjustments: 0, rtt: 0, jitter: 0, gapMs: 0, stalls: 0, lateInputs: 0, ownCorrections: 0, interpDelay: 0, extrapolating: 0 };
   const now = opts.now ?? (() => performance.now());
   let ticks = 0;
   let lastSnapAt = -1;
-  const gaps: Array<[number, number]> = []; // [quando, intervalo] no último segundo
+  const gaps: Array<[number, number]> = []; // [quando, intervalo] nos últimos 2 s
   const buffers: number[] = []; // fila de input no servidor nos últimos snapshots
   let sinceAdjust = 0;
   let waitFor = 0; // primeiro tick de input mandado depois do último ajuste
@@ -117,6 +121,10 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   // `renderAt` (entre dois snapshots), aplicada como deslocamento visual sobre a simulação prevista.
   // Assim a mira (raycast/overlap com `by`) e os rótulos usam o que a tela mostra, sem tocar no estado.
   const delay = opts.interpolationTicks ?? NET_DEFAULTS.interpolationTicks;
+  const maxDelay = Math.max(delay, opts.interpolationMaxTicks ?? NET_DEFAULTS.interpolationMaxTicks);
+  const extrapolate = opts.extrapolateTicks ?? NET_DEFAULTS.extrapolateTicks;
+  /** p90 dos intervalos entre snapshots nos últimos 2 s (ms). */
+  const gapP90 = () => { if (!gaps.length) return 0; const s = gaps.map(([, g]) => g).sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(0.9 * s.length))]!; };
   /** Ticks no máximo para um projétil dos outros alcançar o presente (o resto do caminho ele já está certo). */
   const MAX_CATCH_UP = 6;
     const statePositions = new Map<number, Map<string, { x: number; y: number; z: number; owner: string; present: boolean }>>();
@@ -141,6 +149,9 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
   /** Projéteis dos outros (`view: 'present'`) saindo do ponto em que apareceram até o presente. */
   const catchUp = new Map<string, { off: { x: number; y: number; z: number }; n: number; left: number }>();
   let renderAt = -1; // tick do servidor desenhado (fracionário)
+  let wasExtrapolating = false;
+  const drawnAt = new Map<string, { x: number; y: number; z: number }>(); // onde cada um foi desenhado no tick anterior
+  const errs = new Map<string, { x: number; y: number; z: number }>(); // diferença extrapolado → real, decaindo
   let delayNow = delay; // cresce na hora quando a rede segura pacotes; diminui devagar
   let calmSince = 0;
   const NetOwnerDef = () => componentById('NetOwner');
@@ -150,34 +161,51 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
     const ticks = [...states.keys()].sort((a, b) => a - b);
     const newest = ticks.at(-1);
     if (newest === undefined) return;
-    // Atraso adaptativo: cobre o maior intervalo entre snapshots do último segundo (+2 ticks de folga).
-    const need = Math.max(delay, Math.ceil(stats.gapMs / (1000 / world.tickRate)) + 2);
+    // Atraso adaptativo: cobre o p90 dos intervalos entre snapshots dos últimos 2 s (+1 tick de folga), entre o
+    // atraso base e o teto. O p90 ignora o buraco raro (retransmissão do TCP), que a extrapolação cobre.
+    const tickMs = 1000 / world.tickRate;
+    const need = Math.min(maxDelay, Math.max(delay, Math.ceil(gapP90() / tickMs) + 1));
     if (need > delayNow) { delayNow = need; calmSince = 0; }
-    else if (need < delayNow && ++calmSince > world.tickRate) { delayNow--; calmSince = 0; }
+    else if (need < delayNow && ++calmSince > world.tickRate / 2) { delayNow--; calmSince = 0; }
     stats.interpDelay = delayNow;
     const target = newest - delayNow;
     // Relógio de desenho: anda 1 tick por tick e acelera/freia até 10% para seguir o alvo (sem pulos).
     // Só salta se estiver muito longe (entrada, aba dormindo).
     if (renderAt < 0 || Math.abs(target - renderAt) > delayNow * 3) renderAt = target;
     else renderAt += 1 + Math.max(-0.1, Math.min(0.1, (target - renderAt) * 0.05));
-    renderAt = Math.min(renderAt, newest);
+    // Sem snapshot novo (a rede segurou): continua a linha dos dois últimos por até `extrapolateTicks`, depois para.
+    renderAt = Math.min(renderAt, newest + extrapolate);
+    const extrapolating = renderAt > newest && ticks.length >= 2;
+    stats.extrapolating = extrapolating ? 1 : 0;
     let a = ticks[0]!, b: number | undefined;
-    for (const t of ticks) { if (t <= renderAt) a = t; else { b = t; break; } }
+    if (extrapolating) { a = ticks.at(-2)!; b = newest; }
+    else for (const t of ticks) { if (t <= renderAt) a = t; else { b = t; break; } }
     if (a > renderAt) return;
     const pa = posOf(a), pb = b !== undefined ? posOf(b) : null;
-    const k = b !== undefined ? (renderAt - a) / (b - a) : 0;
+    const k = b !== undefined ? (renderAt - a) / (b - a) : 0; // > 1 extrapolando
     const now = positions(world);
-    for (const [id, p] of pa) {
-      if (p.owner === player || p.present) continue;
+    // O que existe no momento desenhado: no snapshot de antes, ou no último quando passa dele.
+    const drawn = extrapolating ? pb! : pa;
+    for (const [id, d] of drawn) {
+      if (d.owner === player || d.present) continue;
       const cur = now.get(id);
       if (!cur) continue;
-      const q = pb?.get(id);
+      const p = extrapolating ? pa.get(id) ?? d : d;
+      const q = extrapolating ? d : pb?.get(id);
       // Teletransporte (respawn) entre os dois snapshots: não desliza pelo mapa, pula para o novo.
       const far = q ? Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) > (cur.m ? 2 : 48) : false;
-      const at = !q ? p : far ? (k < 0.5 ? p : q) : { x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k, z: p.z + (q.z - p.z) * k };
+      const at: { x: number; y: number; z: number } = !q ? { x: p.x, y: p.y, z: p.z } : far ? { ...(k < 0.5 ? p : q) } : { x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k, z: p.z + (q.z - p.z) * k };
+      // Saindo da extrapolação, o caminho real difere do chutado: a diferença some em ~5 ticks em vez de saltar.
+      const was = drawnAt.get(id);
+      if (wasExtrapolating && !extrapolating && was && !far) errs.set(id, { x: was.x - at.x, y: was.y - at.y, z: was.z - at.z });
+      const e = errs.get(id);
+      if (e) { at.x += e.x; at.y += e.y; at.z += e.z; e.x *= 0.7; e.y *= 0.7; e.z *= 0.7; if (Math.abs(e.x) + Math.abs(e.y) + Math.abs(e.z) < 0.01) errs.delete(id); }
+      drawnAt.set(id, { x: at.x, y: at.y, z: at.z });
       world.visualOffsets.set(id, { x: at.x - cur.x, y: at.y - cur.y, z: at.z - cur.z });
       interpolated.add(id);
     }
+    wasExtrapolating = extrapolating;
+    for (const id of drawnAt.keys()) if (!drawn.has(id)) { drawnAt.delete(id); errs.delete(id); }
     // Entidade de outro jogador que a previsão já criou mas que ainda não existe no momento desenhado
     // (a bala que ele "vai" atirar): fica escondida até aparecer no passado, saindo do cano que você vê.
     world.visualHidden.clear();
@@ -187,7 +215,7 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
       const net = e.read(def) as { player: string; view?: string };
       if (net.player === player) continue;
       if (net.view !== 'present') {
-        if (!pa.has(e.id)) { world.visualHidden.add(e.id); interpolated.add(e.id); }
+        if (!drawn.has(e.id)) { world.visualHidden.add(e.id); interpolated.add(e.id); }
         continue;
       }
       presentView(e.id, ticks, now);
@@ -271,8 +299,8 @@ export function createNetClient(world: World, link: Link, opts: NetClientOptions
           const at = now();
           if (lastSnapAt >= 0) { const gap = at - lastSnapAt; gaps.push([at, gap]); if (gap > 150) stats.stalls++; }
           lastSnapAt = at;
-          while (gaps.length && gaps[0]![0] < at - 1000) gaps.shift();
-          stats.gapMs = Math.round(Math.max(0, ...gaps.map(([, g]) => g)));
+          while (gaps.length && gaps[0]![0] < at - 2000) gaps.shift();
+          stats.gapMs = Math.round(Math.max(0, ...gaps.filter(([w]) => w >= at - 1000).map(([, g]) => g)));
           pendingEvents.push(...(m.events ?? [])); // de todo snapshot, mesmo os que vamos pular
           // Estado inteiro: veio completo ou é a base confirmada + a diferença.
           let state = m.state;
